@@ -23,8 +23,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/google/go-cmp/cmp"
 
 	a2aclient "github.com/muncus/a2term/pkg/a2a"
 	"github.com/muncus/a2term/pkg/agent"
@@ -787,4 +789,158 @@ func TestA2UIClientCapabilitiesAndActionMetadata(t *testing.T) {
 	}
 }
 
+func newTLSAgentServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/.well-known/agent-card.json", func(w http.ResponseWriter, r *http.Request) {
+		card := a2a.AgentCard{Name: "TLS Agent"}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(card)
+	})
+	server := httptest.NewTLSServer(mux)
+	t.Cleanup(server.Close)
+	return server
+}
 
+func TestClientRejectsSelfSignedCertByDefault(t *testing.T) {
+	server := newTLSAgentServer(t)
+	client, err := a2aclient.NewClient(context.Background(), a2aclient.ClientOptions{
+		AgentURL: server.URL,
+	})
+	if err != nil {
+		return // connection rejected outright
+	}
+	// Connect falls back to direct endpoints lazily, so the card must be unresolved.
+	if client.AgentCard() != nil {
+		t.Fatal("expected card resolution to fail on untrusted certificate")
+	}
+	if _, err := client.SendMessage(context.Background(), "hi"); err == nil {
+		t.Fatal("expected certificate verification error, got nil")
+	}
+}
+
+func TestClientInsecureAcceptsSelfSignedCert(t *testing.T) {
+	server := newTLSAgentServer(t)
+	client, err := a2aclient.NewClient(context.Background(), a2aclient.ClientOptions{
+		AgentURL: server.URL,
+		Insecure: true,
+	})
+	if err != nil {
+		t.Fatalf("NewClient with Insecure failed: %v", err)
+	}
+	if got := client.AgentName(); got != "TLS Agent" {
+		t.Errorf("AgentName = %q, want %q", got, "TLS Agent")
+	}
+}
+
+// followServer is an agent which answers a message with a working task, and then reports what the task
+// has become each time it is read.
+func followServer(t *testing.T, streaming bool, reads []map[string]any) (*httptest.Server, *int) {
+	t.Helper()
+	mux := http.NewServeMux()
+	var serverURL string
+	mux.HandleFunc("/.well-known/agent-card.json", func(w http.ResponseWriter, r *http.Request) {
+		card := a2a.AgentCard{
+			Name:         "Follow Test Agent",
+			Capabilities: a2a.AgentCapabilities{Streaming: streaming},
+			SupportedInterfaces: []*a2a.AgentInterface{
+				{URL: serverURL, ProtocolBinding: a2a.TransportProtocolJSONRPC, ProtocolVersion: a2a.Version},
+			},
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(card)
+	})
+	var gets int
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		task := map[string]any{"id": "task-1", "contextId": "ctx-1", "status": map[string]any{"state": "TASK_STATE_WORKING"}}
+		result := map[string]any{"task": task}
+		if req["method"] == "GetTask" {
+			result = reads[min(gets, len(reads)-1)]
+			gets++
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": result})
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	serverURL = server.URL
+	return server, &gets
+}
+
+func taskStatus(state, text string) map[string]any {
+	status := map[string]any{"state": state}
+	if text != "" {
+		status["message"] = map[string]any{
+			"messageId": "m", "role": "ROLE_AGENT", "parts": []map[string]any{{"text": text}},
+		}
+	}
+	return map[string]any{"id": "task-1", "contextId": "ctx-1", "status": status}
+}
+
+func TestSupportsStreamingFollowsTheCard(t *testing.T) {
+	for _, streaming := range []bool{true, false} {
+		server, _ := followServer(t, streaming, []map[string]any{taskStatus("TASK_STATE_WORKING", "")})
+		client, err := a2aclient.NewClient(context.Background(), a2aclient.ClientOptions{AgentURL: server.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := client.SupportsStreaming(); got != streaming {
+			t.Errorf("SupportsStreaming() = %v, want %v", got, streaming)
+		}
+	}
+}
+
+func TestFollowPollsTheTaskUntilItEnds(t *testing.T) {
+	server, gets := followServer(t, false, []map[string]any{
+		taskStatus("TASK_STATE_WORKING", ""),
+		taskStatus("TASK_STATE_FAILED", "The request expired before the user decided"),
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	client, err := a2aclient.NewClient(ctx, a2aclient.ClientOptions{AgentURL: server.URL, PollInterval: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.SendMessage(ctx, "ask"); err != nil {
+		t.Fatal(err)
+	}
+
+	type update struct {
+		Text    string
+		IsFinal bool
+	}
+	var got []update
+	err = client.Follow(ctx, func(parts []*a2a.Part, isFinal bool, err error) {
+		if err != nil {
+			t.Errorf("update error = %v", err)
+		}
+		got = append(got, update{a2aclient.ExtractPartsText(parts), isFinal})
+	})
+	if err != nil {
+		t.Fatalf("Follow() error = %v", err)
+	}
+	want := []update{{"The request expired before the user decided", true}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("updates mismatch (-want +got):\n%s", diff)
+	}
+	if *gets != 2 {
+		t.Errorf("task was read %d times, want 2", *gets)
+	}
+	if id := client.CurrentSession().TaskID; id != "" {
+		t.Errorf("task ID after the task ended = %q, want none", id)
+	}
+}
+
+func TestFollowWithoutAnOpenTaskReturnsAtOnce(t *testing.T) {
+	server, gets := followServer(t, false, []map[string]any{taskStatus("TASK_STATE_WORKING", "")})
+	client, err := a2aclient.NewClient(context.Background(), a2aclient.ClientOptions{AgentURL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = client.Follow(context.Background(), func([]*a2a.Part, bool, error) { t.Error("unexpected update") })
+	if err != nil || *gets != 0 {
+		t.Errorf("Follow() = %v after %d reads, want nil and none", err, *gets)
+	}
+}

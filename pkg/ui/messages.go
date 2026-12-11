@@ -46,7 +46,7 @@ func (m *Model) handleAgentResponse(msg agentResponseMsg) (tea.Model, tea.Cmd) {
 	}
 	m.logsViewport.GotoBottom()
 	m.syncActiveViewportMirror()
-	return *m, nil
+	return *m, m.followCmd()
 }
 
 func (m *Model) handleStreamChunk(msg agentStreamChunkMsg) (tea.Model, tea.Cmd) {
@@ -118,7 +118,7 @@ func (m *Model) handleStreamChunk(msg agentStreamChunkMsg) (tea.Model, tea.Cmd) 
 	}
 	m.logsViewport.GotoBottom()
 	m.syncActiveViewportMirror()
-	return *m, nil
+	return *m, msg.next
 }
 
 func (m *Model) handleAgentError(msg agentErrorMsg) (tea.Model, tea.Cmd) {

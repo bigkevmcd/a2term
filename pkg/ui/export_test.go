@@ -199,3 +199,9 @@ func (m *Model) SetInputValueForTest(s string) {
 func (m *Model) SetInputCursorForTest(pos int) {
 	m.input.SetCursor(pos)
 }
+
+// SendForTest sends text as the user would, and returns the command which does it.
+func (m *Model) SendForTest(text string) tea.Cmd {
+	m.isLoading = true
+	return m.sendMessageCmd(text)
+}

@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,6 +39,8 @@ func main() {
 	authFlag := flag.String("auth", "", "Bearer token for authorization header")
 	flag.StringVar(agentFlag, "a", "", "Short for --agent")
 	flag.StringVar(cardFlag, "c", "", "Short for --card")
+	insecureFlag := flag.Bool("insecure", false, "Skip TLS certificate verification (for self-signed HTTPS servers)")
+	flag.BoolVar(insecureFlag, "k", false, "Short for --insecure")
 	timeoutFlag := flag.Duration("timeout", 2*time.Minute, "Timeout for agent actions (e.g. 2m, 120s)")
 	flag.DurationVar(timeoutFlag, "t", 2*time.Minute, "Short for --timeout")
 	logLevelFlag := flag.String("log-level", "info", "Minimum log level (debug, info, warn, error)")
@@ -53,6 +56,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "  A2A_AGENT_URL    Default agent endpoint URL\n")
 		fmt.Fprintf(os.Stderr, "  A2A_CARD_URL     Default agent card URL\n")
 		fmt.Fprintf(os.Stderr, "  A2A_AUTH_TOKEN   Default bearer auth token\n")
+		fmt.Fprintf(os.Stderr, "  A2A_INSECURE     Skip TLS verification if true (e.g. 1, true)\n")
 	}
 
 	flag.Parse()
@@ -77,6 +81,11 @@ func main() {
 		authToken = os.Getenv("A2A_AUTH_TOKEN")
 	}
 
+	insecure := *insecureFlag
+	if !insecure {
+		insecure, _ = strconv.ParseBool(os.Getenv("A2A_INSECURE"))
+	}
+
 	var minLevel slog.Level
 	switch strings.ToLower(*logLevelFlag) {
 	case "debug":
@@ -93,6 +102,7 @@ func main() {
 		AgentURL:  agentURL,
 		CardURL:   cardURL,
 		AuthToken: authToken,
+		Insecure:  insecure,
 		Timeout:   *timeoutFlag,
 	}
 

@@ -43,6 +43,8 @@ type (
 		chunk   string
 		parts   []*a2a.Part
 		isFinal bool
+		// next waits for the chunk which follows this one, when there is one.
+		next tea.Cmd
 	}
 
 	agentErrorMsg struct {

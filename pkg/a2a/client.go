@@ -16,6 +16,7 @@ package a2a
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -78,6 +79,8 @@ type Client struct {
 	baseURL   string
 	cardURL   string
 	authToken string
+	insecure  bool
+	pollEvery time.Duration
 	card      *a2a.AgentCard
 	client    *a2aclient.Client
 	contextID string
@@ -89,6 +92,10 @@ type ClientOptions struct {
 	AgentURL  string
 	CardURL   string
 	AuthToken string
+	// Insecure disables TLS certificate verification (e.g. for self-signed servers).
+	Insecure bool
+	// PollInterval is how often Follow reads a task. It defaults to two seconds.
+	PollInterval time.Duration
 }
 
 // FormatAuthHeader formats a token into a Bearer Authorization header value.
@@ -128,6 +135,8 @@ func NewClient(ctx context.Context, opts ClientOptions) (*Client, error) {
 		baseURL:   strings.TrimRight(opts.AgentURL, "/"),
 		cardURL:   opts.CardURL,
 		authToken: opts.AuthToken,
+		insecure:  opts.Insecure,
+		pollEvery: opts.PollInterval,
 	}
 
 	if c.baseURL == "" && c.cardURL == "" {
@@ -166,6 +175,16 @@ func wrapAuthError(err error) error {
 	return err
 }
 
+// newHTTPClient returns an HTTP client, skipping TLS verification if insecure.
+func newHTTPClient(insecure bool) *http.Client {
+	if !insecure {
+		return http.DefaultClient
+	}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // explicitly requested by the user
+	return &http.Client{Transport: tr}
+}
+
 // Connect establishes or re-establishes connection to the A2A agent.
 func (c *Client) Connect(ctx context.Context) error {
 	c.mu.Lock()
@@ -182,7 +201,11 @@ func (c *Client) Connect(ctx context.Context) error {
 	authHeader := FormatAuthHeader(c.authToken)
 
 	// Try resolving agent card first
+	httpClient := newHTTPClient(c.insecure)
 	resolver := agentcard.DefaultResolver
+	if c.insecure {
+		resolver = agentcard.NewResolver(httpClient)
+	}
 	var cardOpts []agentcard.ResolveOption
 	if authHeader != "" {
 		cardOpts = append(cardOpts, agentcard.WithRequestHeader("Authorization", authHeader))
@@ -212,6 +235,13 @@ func (c *Client) Connect(ctx context.Context) error {
 				return FormatAuthHeader(c.authToken)
 			},
 		}),
+	}
+
+	if c.insecure {
+		factoryOpts = append(factoryOpts,
+			a2aclient.WithJSONRPCTransport(httpClient),
+			a2aclient.WithRESTTransport(httpClient),
+		)
 	}
 
 	var createErr error
@@ -402,6 +432,68 @@ func (c *Client) SendA2UIAction(ctx context.Context, actionName string, surfaceI
 	}
 
 	return c.processResultParts(result)
+}
+
+// SupportsStreaming reports whether the agent card says that the agent streams.
+func (c *Client) SupportsStreaming() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.card != nil && c.card.Capabilities.Streaming
+}
+
+// Follow reports what becomes of the task which is open after a reply, for an agent which doesn't stream,
+// by reading the task until it ends. It calls onUpdate when the status of the task changes, and with
+// isFinal for the status it ends in. It returns at once when no task is open.
+func (c *Client) Follow(ctx context.Context, onUpdate func(parts []*a2a.Part, isFinal bool, err error)) error {
+	c.mu.Lock()
+	id, client := c.taskID, c.client
+	every := c.pollEvery
+	c.mu.Unlock()
+	if id == "" || client == nil {
+		return nil
+	}
+	if every <= 0 {
+		every = 2 * time.Second
+	}
+
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	var last a2a.TaskState
+	var lastText string
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+		task, err := client.GetTask(ctx, &a2a.GetTaskRequest{ID: id})
+		if err != nil {
+			err = wrapAuthError(err)
+			onUpdate(nil, true, err)
+			return err
+		}
+		var parts []*a2a.Part
+		if task.Status.Message != nil {
+			parts = task.Status.Message.Parts
+		}
+		text := ExtractPartsText(parts)
+		final := task.Status.State.Terminal()
+		if final {
+			c.mu.Lock()
+			if c.taskID == id {
+				c.taskID = ""
+			}
+			c.mu.Unlock()
+		}
+		// What the first read shows is what the reply showed.
+		if final || (last != "" && (task.Status.State != last || text != lastText)) {
+			onUpdate(parts, final, nil)
+		}
+		if final {
+			return nil
+		}
+		last, lastText = task.Status.State, text
+	}
 }
 
 // StreamMessage sends a message and yields streaming parts/events as they arrive.

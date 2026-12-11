@@ -132,7 +132,7 @@ func (m *Model) handleCommand(cmdStr string) (tea.Model, tea.Cmd) {
 			m.isLoading = true
 			m.status = "Connecting..."
 			m.updateViewportContent()
-			return *m, m.reconnectCmd(a2aclient.ClientOptions{AgentURL: url, AuthToken: m.authToken}, url)
+			return *m, m.reconnectCmd(a2aclient.ClientOptions{AgentURL: url, AuthToken: m.authToken, Insecure: m.insecure}, url)
 		}
 
 	case "/card":
@@ -145,7 +145,7 @@ func (m *Model) handleCommand(cmdStr string) (tea.Model, tea.Cmd) {
 			m.isLoading = true
 			m.status = "Resolving card..."
 			m.updateViewportContent()
-			return *m, m.reconnectCmd(a2aclient.ClientOptions{CardURL: url, AuthToken: m.authToken}, url)
+			return *m, m.reconnectCmd(a2aclient.ClientOptions{CardURL: url, AuthToken: m.authToken, Insecure: m.insecure}, url)
 		}
 
 	case "/auth":
@@ -165,10 +165,10 @@ func (m *Model) handleCommand(cmdStr string) (tea.Model, tea.Cmd) {
 				m.items = append(m.items, NewSystemItem(uuid.NewString(), "Bearer authorization token updated."))
 			}
 			target := m.agentURL
-			opts := a2aclient.ClientOptions{AgentURL: target, AuthToken: m.authToken}
+			opts := a2aclient.ClientOptions{AgentURL: target, AuthToken: m.authToken, Insecure: m.insecure}
 			if target == "" {
 				target = m.cardURL
-				opts = a2aclient.ClientOptions{CardURL: target, AuthToken: m.authToken}
+				opts = a2aclient.ClientOptions{CardURL: target, AuthToken: m.authToken, Insecure: m.insecure}
 			}
 			if target != "" {
 				m.isLoading = true

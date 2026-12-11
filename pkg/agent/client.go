@@ -54,3 +54,17 @@ type Client interface {
 	// SendA2UIAction dispatches a full A2UI ActionEvent with optional surfaceID and client data model back to the agent.
 	SendA2UIAction(ctx context.Context, actionName string, surfaceID string, sourceID string, contextValues map[string]any, clientDataModel map[string]any) ([]*a2a.Part, error)
 }
+
+// Streamer is implemented by clients which know whether the agent streams.
+type Streamer interface {
+	// SupportsStreaming reports whether the agent says, on its card, that it streams.
+	SupportsStreaming() bool
+}
+
+// Follower is implemented by clients which can follow a task past the reply which began it, for an agent
+// which doesn't stream.
+type Follower interface {
+	// Follow calls onUpdate as the open task of the session changes, and with isFinal when it ends. It
+	// returns when the task has ended, at once if none is open, or when ctx is done.
+	Follow(ctx context.Context, onUpdate func(parts []*a2a.Part, isFinal bool, err error)) error
+}

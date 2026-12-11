@@ -15,6 +15,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -27,8 +28,8 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/joestump-agent/a2tea/render"
-	"github.com/muncus/a2term/pkg/a2ui"
 	a2aclient "github.com/muncus/a2term/pkg/a2a"
+	"github.com/muncus/a2term/pkg/a2ui"
 	"github.com/muncus/a2term/pkg/agent"
 )
 
@@ -55,6 +56,7 @@ type Model struct {
 	agentURL  string
 	cardURL   string
 	authToken string
+	insecure  bool
 	items     []FeedItem
 
 	activeTab        Tab
@@ -67,9 +69,9 @@ type Model struct {
 	spinner spinner.Model
 	styles  Styles
 
-	width int
+	width  int
 	height int
-	ready bool
+	ready  bool
 
 	focusMode           FocusMode
 	focusedSurfaceIndex int // Index into items pointing to the focused KindAgentSurface, or -1
@@ -78,10 +80,12 @@ type Model struct {
 	dispatcher     *a2ui.Dispatcher
 	surfaceFeedMap map[string]string // surfaceID -> feedItem.ID
 
-	status        string
-	authFailed    bool
-	isLoading     bool
-	isStreaming   bool
+	status      string
+	authFailed  bool
+	isLoading   bool
+	isStreaming bool
+	// cancelFollow stops what follows the last message: its stream, or the following of its task.
+	cancelFollow  context.CancelFunc
 	streamingText string
 	streamItemID  string
 
@@ -101,6 +105,7 @@ type Config struct {
 	AgentURL   string
 	CardURL    string
 	AuthToken  string
+	Insecure   bool
 	Timeout    time.Duration
 	InitialErr error
 }
@@ -173,6 +178,7 @@ func NewModel(cfg Config) Model {
 		agentURL:            cfg.AgentURL,
 		cardURL:             cfg.CardURL,
 		authToken:           cfg.AuthToken,
+		insecure:            cfg.Insecure,
 		actionTimeout:       actionTimeout,
 		items:               make([]FeedItem, 0),
 		activeTab:           TabChat,
@@ -243,6 +249,7 @@ func (m Model) Init() tea.Cmd {
 			AgentURL:  m.agentURL,
 			CardURL:   m.cardURL,
 			AuthToken: m.authToken,
+			Insecure:  m.insecure,
 		}, target))
 	}
 	return tea.Batch(cmds...)
@@ -565,8 +572,3 @@ func (m *Model) HistoryNext() bool {
 	}
 	return false
 }
-
-
-
-
-

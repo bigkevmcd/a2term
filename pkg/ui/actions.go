@@ -22,8 +22,10 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/google/uuid"
 	a2aclient "github.com/muncus/a2term/pkg/a2a"
+	"github.com/muncus/a2term/pkg/agent"
 )
 
 var openBrowserFunc = openBrowser
@@ -99,31 +101,107 @@ func (m *Model) sendMessageCmd(text string) tea.Cmd {
 	if target == "" {
 		target = m.cardURL
 	}
+	if client == nil {
+		return func() tea.Msg {
+			return agentErrorMsg{err: fmt.Errorf("agent client not initialized"), target: target, phase: "Pre-flight"}
+		}
+	}
+
+	// What follows a message outlives it, until another message is sent.
+	m.stopFollowing()
+	ctx, cancel := context.WithCancel(context.Background())
+	m.cancelFollow = cancel
+
+	if s, ok := client.(agent.Streamer); ok && s.SupportsStreaming() {
+		return listen(func(emit func(tea.Msg)) {
+			err := client.StreamMessage(ctx, text, func(parts []*a2a.Part, isFinal bool, err error) {
+				if err == nil {
+					emit(agentStreamChunkMsg{parts: parts, isFinal: isFinal})
+				}
+			})
+			if err != nil && ctx.Err() == nil {
+				emit(agentErrorMsg{err: err, target: target, phase: "StreamMessage Execution"})
+			}
+		})
+	}
+
+	timeout := m.actionTimeout
+	if timeout <= 0 {
+		timeout = 2 * time.Minute
+	}
 	return func() tea.Msg {
-		if client == nil {
-			return agentErrorMsg{
-				err:    fmt.Errorf("agent client not initialized"),
-				target: target,
-				phase:  "Pre-flight",
-			}
-		}
+		sendCtx, cancelSend := context.WithTimeout(ctx, timeout)
+		defer cancelSend()
 
-		timeout := m.actionTimeout
-		if timeout <= 0 {
-			timeout = 2 * time.Minute
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
-
-		parts, err := client.SendMessage(ctx, text)
+		parts, err := client.SendMessage(sendCtx, text)
 		if err != nil {
-			return agentErrorMsg{
-				err:    err,
-				target: target,
-				phase:  "SendMessage Execution",
-			}
+			return agentErrorMsg{err: err, target: target, phase: "SendMessage Execution"}
 		}
 		return agentResponseMsg{parts: parts}
+	}
+}
+
+// followCmd follows the task which a reply left open, for an agent which doesn't stream. It does nothing
+// for an agent which can't be followed, or when no task is open.
+func (m *Model) followCmd() tea.Cmd {
+	follower, ok := m.client.(agent.Follower)
+	if !ok || m.client.CurrentSession().TaskID == "" {
+		return nil
+	}
+	target := m.agentURL
+	if target == "" {
+		target = m.cardURL
+	}
+	ctx := m.followContext()
+	return listen(func(emit func(tea.Msg)) {
+		err := follower.Follow(ctx, func(parts []*a2a.Part, isFinal bool, err error) {
+			if err == nil {
+				emit(agentStreamChunkMsg{parts: parts, isFinal: isFinal})
+			}
+		})
+		if err != nil && ctx.Err() == nil {
+			emit(agentErrorMsg{err: err, target: target, phase: "Following the task"})
+		}
+	})
+}
+
+// followContext is the context of what follows the last message.
+func (m *Model) followContext() context.Context {
+	m.stopFollowing()
+	ctx, cancel := context.WithCancel(context.Background())
+	m.cancelFollow = cancel
+	return ctx
+}
+
+func (m *Model) stopFollowing() {
+	if m.cancelFollow != nil {
+		m.cancelFollow()
+		m.cancelFollow = nil
+	}
+}
+
+// listen runs a producer of messages in the background and gives them to the model one at a time: each
+// stream chunk carries the command which waits for the one after it.
+func listen(produce func(emit func(tea.Msg))) tea.Cmd {
+	ch := make(chan tea.Msg)
+	go func() {
+		defer close(ch)
+		produce(func(msg tea.Msg) { ch <- msg })
+	}()
+	return waitFor(ch)
+}
+
+func waitFor(ch <-chan tea.Msg) tea.Cmd {
+	return func() tea.Msg {
+		msg, ok := <-ch
+		if !ok {
+			return nil
+		}
+		if chunk, ok := msg.(agentStreamChunkMsg); ok && !chunk.isFinal {
+			chunk.next = waitFor(ch)
+			return chunk
+		}
+		return msg
 	}
 }
 
