@@ -205,3 +205,8 @@ func (m *Model) SendForTest(text string) tea.Cmd {
 	m.isLoading = true
 	return m.sendMessageCmd(text)
 }
+
+// CommandForTest runs a slash command as the user would.
+func (m *Model) CommandForTest(command string) {
+	m.handleCommand(command)
+}

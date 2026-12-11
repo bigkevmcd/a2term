@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -942,5 +943,74 @@ func TestFollowWithoutAnOpenTaskReturnsAtOnce(t *testing.T) {
 	err = client.Follow(context.Background(), func([]*a2a.Part, bool, error) { t.Error("unexpected update") })
 	if err != nil || *gets != 0 {
 		t.Errorf("Follow() = %v after %d reads, want nil and none", err, *gets)
+	}
+}
+
+// captureLogs gives what is logged with the default logger until the test ends.
+func captureLogs(t *testing.T) *strings.Builder {
+	t.Helper()
+	var sb strings.Builder
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&sb, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return &sb
+}
+
+func TestSendMessageLogsTheWholeResponse(t *testing.T) {
+	task := taskStatus("TASK_STATE_COMPLETED", "Here is the token")
+	task["artifacts"] = []map[string]any{{
+		"artifactId": "art-1", "name": "agent-token",
+		"parts": []map[string]any{{"data": map[string]any{"accessToken": "secret-token"}}},
+	}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": map[string]any{"task": task}})
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	logs := captureLogs(t)
+	ctx := context.Background()
+	client, err := a2aclient.NewClient(ctx, a2aclient.ClientOptions{AgentURL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := client.SendMessage(ctx, "ask"); err != nil {
+		t.Fatal(err)
+	}
+
+	got := logs.String()
+	for _, want := range []string{"agent response", "secret-token", "agent-token"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("log doesn't have %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestFollowLogsWhatTheTaskBecame(t *testing.T) {
+	server, _ := followServer(t, false, []map[string]any{
+		taskStatus("TASK_STATE_WORKING", ""),
+		taskStatus("TASK_STATE_FAILED", "The request expired before the user decided"),
+	})
+	logs := captureLogs(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	client, err := a2aclient.NewClient(ctx, a2aclient.ClientOptions{AgentURL: server.URL, PollInterval: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.SendMessage(ctx, "ask"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := client.Follow(ctx, func([]*a2a.Part, bool, error) {}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := logs.String(); !strings.Contains(got, "TASK_STATE_FAILED") && !strings.Contains(got, "failed") {
+		t.Errorf("the final task wasn't logged:\n%s", got)
 	}
 }

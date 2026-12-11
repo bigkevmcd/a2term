@@ -150,3 +150,27 @@ func TestModel_ActionTimeout(t *testing.T) {
 		t.Errorf("expected custom action timeout 45s, got %v", customModel.ActionTimeoutForTest())
 	}
 }
+
+func TestClearLogsKeepsTheConversation(t *testing.T) {
+	m := ui.NewModel(ui.Config{})
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+	m = updated.(ui.Model)
+	updated, _ = m.Update(ui.NewAgentResponseMsgForTest("hello from the agent"))
+	m = updated.(ui.Model)
+	updated, _ = m.Update(tuilog.LogMsg{Timestamp: time.Now(), Level: slog.LevelInfo, Message: "agent response"})
+	m = updated.(ui.Model)
+
+	m.CommandForTest("/clear logs")
+
+	for _, it := range m.Items() {
+		if it.Kind == ui.KindLog {
+			t.Errorf("log item %q is still there", it.Content)
+		}
+	}
+	if !strings.Contains(m.ChatViewportContentForTest(), "hello from the agent") {
+		t.Errorf("the conversation was cleared too:\n%s", m.ChatViewportContentForTest())
+	}
+	if strings.Contains(m.LogsViewportContentForTest(), "agent response") {
+		t.Errorf("logs viewport still shows the log:\n%s", m.LogsViewportContentForTest())
+	}
+}

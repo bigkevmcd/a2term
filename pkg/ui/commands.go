@@ -37,6 +37,7 @@ func (m *Model) handleCommand(cmdStr string) (tea.Model, tea.Cmd) {
 		sb.WriteString("  /help, /quit     - Show this help message / Exit\n")
 		sb.WriteString("  /tab <1|2|3>     - Switch tab (chat, surfaces, logs)\n")
 		sb.WriteString("  /clear, /reset   - Clear conversation / Reset session & task\n")
+		sb.WriteString("  /clear logs      - Clear the Logs tab, keeping the conversation\n")
 		sb.WriteString("  /history [clear] - Show recent prompt history or clear it\n")
 		sb.WriteString("  /agent, /card    - Connect to agent endpoint / card URL\n")
 		sb.WriteString("  /auth <token>    - Set or update bearer authorization token\n\n")
@@ -99,6 +100,10 @@ func (m *Model) handleCommand(cmdStr string) (tea.Model, tea.Cmd) {
 		}
 
 	case "/clear":
+		if len(parts) > 1 && parts[1] == "logs" {
+			m.clearLogs()
+			return *m, nil
+		}
 		m.items = make([]FeedItem, 0)
 		m.focusedSurfaceIndex = -1
 		m.focusMode = FocusInput
@@ -189,4 +194,20 @@ func (m *Model) handleCommand(cmdStr string) (tea.Model, tea.Cmd) {
 	m.chatViewport.GotoBottom()
 	m.syncActiveViewportMirror()
 	return *m, nil
+}
+
+// clearLogs removes what the Logs tab shows, log entries and the data parts of replies, and leaves the
+// conversation.
+func (m *Model) clearLogs() {
+	kept := m.items[:0]
+	for _, item := range m.items {
+		if item.Kind != KindLog && item.Kind != KindToolCall {
+			kept = append(kept, item)
+		}
+	}
+	m.items = kept
+	m.updateViewportContent()
+	m.updateLogsViewportContent()
+	m.logsViewport.GotoTop()
+	m.syncActiveViewportMirror()
 }

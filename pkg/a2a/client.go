@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -361,6 +362,7 @@ func (c *Client) SendMessage(ctx context.Context, text string) ([]*a2a.Part, err
 	if err != nil {
 		return nil, wrapAuthError(err)
 	}
+	logResponse("SendMessage", result)
 
 	p, err := c.processResultParts(result)
 	return p, err
@@ -430,8 +432,19 @@ func (c *Client) SendA2UIAction(ctx context.Context, actionName string, surfaceI
 	if err != nil {
 		return nil, wrapAuthError(err)
 	}
+	logResponse("SendMessage", result)
 
 	return c.processResultParts(result)
+}
+
+// logResponse logs what the agent sent back in full, so that what a chat doesn't show (artifacts, data
+// parts) can still be read in the Logs tab.
+func logResponse(call string, response any) {
+	body, err := json.Marshal(response)
+	if err != nil {
+		body = []byte(fmt.Sprintf("%v", response))
+	}
+	slog.Info("agent response", "call", call, "body", string(body))
 }
 
 // SupportsStreaming reports whether the agent card says that the agent streams.
@@ -487,6 +500,7 @@ func (c *Client) Follow(ctx context.Context, onUpdate func(parts []*a2a.Part, is
 		}
 		// What the first read shows is what the reply showed.
 		if final || (last != "" && (task.Status.State != last || text != lastText)) {
+			logResponse("GetTask", task)
 			onUpdate(parts, final, nil)
 		}
 		if final {
@@ -527,6 +541,7 @@ func (c *Client) StreamMessage(ctx context.Context, text string, onChunk func(pa
 		if event == nil {
 			continue
 		}
+		logResponse("SendStreamingMessage", event)
 
 		// Update session IDs
 		info := event.TaskInfo()
