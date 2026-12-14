@@ -1290,6 +1290,54 @@ func TestModelMultiPartResponse(t *testing.T) {
 	}
 }
 
+func TestModelDisplaysStructuredResults(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		data any
+		want string
+	}{
+		{"text", map[string]any{"result": "The answer is 42", "other": "logged only"}, "The answer is 42"},
+		{"object", map[string]any{"result": map[string]any{"answer": 42}}, "{\n  \"answer\": 42\n}"},
+		{"array", map[string]any{"result": []any{"one", "two"}}, "[\n  \"one\",\n  \"two\"\n]"},
+		{"false", map[string]any{"result": false}, "false"},
+		{"null", map[string]any{"result": nil}, "null"},
+		{"JSON string", `{"result":"from JSON"}`, "from JSON"},
+	} {
+		for _, mode := range []string{"normal", "streaming", "streaming final"} {
+			t.Run(tc.name+" "+mode, func(t *testing.T) {
+				model := ui.NewModel(ui.Config{})
+				updated, _ := model.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+				parts := []*a2a.Part{a2a.NewDataPart(tc.data)}
+				switch mode {
+				case "streaming":
+					updated, _ = updated.Update(ui.NewAgentStreamPartsMsgForTest(parts, false))
+					updated, _ = updated.Update(ui.NewAgentStreamPartsMsgForTest(nil, true))
+				case "streaming final":
+					updated, _ = updated.Update(ui.NewAgentStreamPartsMsgForTest(parts, true))
+				default:
+					updated, _ = updated.Update(ui.NewAgentResponsePartsMsgForTest(parts))
+				}
+				model = updated.(ui.Model)
+				var foundText, foundLog bool
+				for _, item := range model.Items() {
+					if item.Kind == ui.KindAgentText && item.Content == tc.want {
+						foundText = true
+					}
+					if item.Kind == ui.KindToolCall && strings.Contains(item.Content, `"result"`) {
+						foundLog = true
+					}
+				}
+				if !foundText || !foundLog {
+					t.Errorf("result in chat = %v, original data in logs = %v; items: %+v", foundText, foundLog, model.Items())
+				}
+				if tc.name == "text" && !strings.Contains(model.ChatViewportContentForTest(), tc.want) {
+					t.Errorf("chat viewport missing result: %q", model.ChatViewportContentForTest())
+				}
+			})
+		}
+	}
+}
+
 func TestModelDataAndRawPartsInLogsNotChat(t *testing.T) {
 	model := ui.NewModel(ui.Config{
 		AgentURL: "http://localhost:8080",
@@ -1349,4 +1397,3 @@ func TestModelDataAndRawPartsInLogsNotChat(t *testing.T) {
 		t.Errorf("expected logs viewport to contain raw data log entry, got: %q", logsContent)
 	}
 }
-

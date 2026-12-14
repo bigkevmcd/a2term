@@ -17,6 +17,8 @@
   - `PgUp` / `PgDn`: Scroll chat message viewport.
 - **Bidirectional Event Dispatch**: User interactions on A2UI components (e.g. clicking a button, choosing options, submitting inputs) are automatically captured and sent back to the agent as action events with context values over A2A.
 - **Modern Terminal UI**: Built with Bubble Tea v2, Bubbles v2, and Lipgloss v2.
+- **Structured Results**: A data part's top-level `result` value appears in the
+  chat; the complete structured data remains available in the Logs tab.
 
 ## Installation & Build
 

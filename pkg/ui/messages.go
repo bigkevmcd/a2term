@@ -70,6 +70,10 @@ func (m *Model) handleStreamChunk(msg agentStreamChunkMsg) (tea.Model, tea.Cmd) 
 				if msgs, err := a2ui.ExtractServerMessages(part); err == nil && len(msgs) > 0 {
 					m.processServerMessages(msgs)
 				}
+			} else if !msg.isFinal && part != nil {
+				if _, ok := dataPartResult(part.Data()); ok {
+					m.appendAgentResponseParts([]*a2a.Part{part})
+				}
 			}
 		}
 	}
@@ -185,6 +189,9 @@ func (m *Model) appendAgentResponseParts(parts []*a2a.Part) {
 		if d := part.Data(); d != nil {
 			logContent := formatDataPartLog(d)
 			m.items = append(m.items, NewToolCallItem(uuid.NewString(), logContent))
+			if result, ok := dataPartResult(d); ok {
+				m.items = append(m.items, NewAgentTextItem(uuid.NewString(), result))
+			}
 			continue
 		}
 
@@ -221,6 +228,28 @@ func (m *Model) appendAgentResponseParts(parts []*a2a.Part) {
 	}
 }
 
+func dataPartResult(data any) (string, bool) {
+	var object map[string]any
+	switch d := data.(type) {
+	case map[string]any:
+		object = d
+	case string:
+		if err := json.Unmarshal([]byte(d), &object); err != nil {
+			return "", false
+		}
+	default:
+		return "", false
+	}
+	result, ok := object["result"]
+	if !ok {
+		return "", false
+	}
+	if text, ok := result.(string); ok {
+		return text, true
+	}
+	return formatDataPartLog(result), true
+}
+
 func formatDataPartLog(d any) string {
 	if s, ok := d.(string); ok {
 		var parsed any
@@ -237,7 +266,6 @@ func formatDataPartLog(d any) string {
 	}
 	return fmt.Sprintf("%v", d)
 }
-
 
 func (m *Model) processServerMessages(msgs []tmca2ui.ServerMessage) {
 	if m.dispatcher == nil {

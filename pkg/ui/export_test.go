@@ -38,6 +38,11 @@ func NewAgentStreamChunkMsgForTest(chunk string, isFinal bool) tea.Msg {
 	return agentStreamChunkMsg{chunk: chunk, isFinal: isFinal}
 }
 
+// NewAgentStreamPartsMsgForTest creates a streaming message with response parts.
+func NewAgentStreamPartsMsgForTest(parts []*a2a.Part, isFinal bool) tea.Msg {
+	return agentStreamChunkMsg{parts: parts, isFinal: isFinal}
+}
+
 // ViewportYOffset returns the vertical scroll offset of the viewport.
 func (m Model) ViewportYOffset() int {
 	return m.viewport.YOffset()
