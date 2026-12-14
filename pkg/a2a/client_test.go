@@ -1014,3 +1014,86 @@ func TestFollowLogsWhatTheTaskBecame(t *testing.T) {
 		t.Errorf("the final task wasn't logged:\n%s", got)
 	}
 }
+
+func TestHTTPDebugLogging(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		protocol a2a.TransportProtocol
+		insecure bool
+		path     string
+	}{
+		{"JSON-RPC", a2a.TransportProtocolJSONRPC, false, ""},
+		{"REST", a2a.TransportProtocolHTTPJSON, false, "/message:send"},
+		{"insecure TLS", a2a.TransportProtocolJSONRPC, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var serverURL string
+			mux := http.NewServeMux()
+			mux.HandleFunc("/.well-known/agent-card.json", func(w http.ResponseWriter, r *http.Request) {
+				card := a2a.AgentCard{
+					Name: "Logging test",
+					SupportedInterfaces: []*a2a.AgentInterface{{
+						URL: serverURL, ProtocolBinding: tc.protocol, ProtocolVersion: a2a.Version,
+					}},
+				}
+				_ = json.NewEncoder(w).Encode(card)
+			})
+			mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+				var response any = map[string]any{
+					"message": map[string]any{
+						"messageId": "response-1", "role": "ROLE_AGENT",
+						"parts": []map[string]any{{"text": "hello"}},
+					},
+				}
+				if tc.protocol == a2a.TransportProtocolJSONRPC {
+					var req map[string]any
+					_ = json.NewDecoder(r.Body).Decode(&req)
+					response = map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": response}
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(response)
+			})
+			server := httptest.NewUnstartedServer(mux)
+			if tc.insecure {
+				server.StartTLS()
+			} else {
+				server.Start()
+			}
+			defer server.Close()
+			serverURL = server.URL
+
+			logs := captureLogs(t)
+			ctx := context.Background()
+			client, err := a2aclient.NewClient(ctx, a2aclient.ClientOptions{
+				AgentURL: server.URL, AuthToken: "private-token", Insecure: tc.insecure,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := client.SendMessage(ctx, "private-request-body"); err != nil {
+				t.Fatal(err)
+			}
+			got := logs.String()
+			for _, want := range []string{
+				`level=DEBUG msg="http request" method=GET url=` + server.URL + "/.well-known/agent-card.json",
+				`level=DEBUG msg="http response" method=GET url=` + server.URL + "/.well-known/agent-card.json status=200",
+				`level=DEBUG msg="http request" method=POST url=` + server.URL + tc.path,
+				`level=DEBUG msg="http response" method=POST url=` + server.URL + tc.path + " status=200",
+			} {
+				if !strings.Contains(got, want) {
+					t.Errorf("log missing %q:\n%s", want, got)
+				}
+			}
+			for _, body := range []string{"private-request-body", `msg="http response body"`} {
+				if !strings.Contains(got, body) {
+					t.Errorf("log missing %q:\n%s", body, got)
+				}
+			}
+			for _, secret := range []string{"private-token"} {
+				if strings.Contains(got, secret) {
+					t.Errorf("log contains %q:\n%s", secret, got)
+				}
+			}
+		})
+	}
+}

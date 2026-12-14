@@ -65,6 +65,15 @@ export A2A_AUTH_TOKEN=secret-token
 ./a2term
 ```
 
+Use `--log-level debug` to show outgoing HTTP request and response metadata in
+the Logs tab, including the method, URL (without credentials or query string),
+status, time to response headers, POST request bodies, and response bodies.
+Bodies are logged as they are read, potentially in chunks; `complete=true`
+marks the end of a body. Request and response headers are included, with
+common credential, cookie, token, API key, and secret headers redacted.
+Other headers and bodies may contain sensitive data. Separately, agent
+responses are logged in full at info level and may also contain sensitive data.
+
 ### Slash Commands
 
 While in the chat interface, you can run commands:

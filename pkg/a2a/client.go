@@ -15,11 +15,13 @@
 package a2a
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -176,14 +178,121 @@ func wrapAuthError(err error) error {
 	return err
 }
 
+type loggingTransport struct {
+	base http.RoundTripper
+}
+
+type loggingBody struct {
+	io.ReadCloser
+	ctx     context.Context
+	message string
+	method  string
+	url     string
+	stream  bool
+	mu      sync.Mutex
+	body    bytes.Buffer
+	logged  bool
+}
+
+func (b *loggingBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.logged {
+		b.body.Write(p[:n])
+		if err != nil {
+			b.log(err == io.EOF)
+			b.logged = true
+		} else if b.body.Len() >= 64*1024 || (b.stream && b.body.Len() > 0) {
+			b.log(false)
+		}
+	}
+	return n, err
+}
+
+func (b *loggingBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.logged {
+		b.log(false)
+		b.logged = true
+	}
+	return err
+}
+
+func (b *loggingBody) log(complete bool) {
+	slog.DebugContext(b.ctx, b.message, "method", b.method, "url", b.url, "body", b.body.String(), "complete", complete)
+	b.body.Reset()
+}
+
+func logHeaders(headers http.Header) http.Header {
+	safe := headers.Clone()
+	for name := range safe {
+		key := strings.NewReplacer("-", "", "_", "").Replace(strings.ToLower(name))
+		if strings.Contains(key, "authorization") || strings.Contains(key, "cookie") ||
+			strings.Contains(key, "token") || strings.Contains(key, "apikey") || strings.Contains(key, "secret") {
+			safe[name] = []string{"[REDACTED]"}
+		}
+	}
+	return safe
+}
+
+func (t loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	ctx := req.Context()
+	if !slog.Default().Enabled(ctx, slog.LevelDebug) {
+		return t.base.RoundTrip(req)
+	}
+
+	u := *req.URL
+	u.User = nil
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	u.RawFragment = ""
+	target := u.String()
+	start := time.Now()
+	slog.DebugContext(ctx, "http request", "method", req.Method, "url", target, "headers", logHeaders(req.Header))
+	if req.Method == http.MethodPost && req.Body != nil && req.Body != http.NoBody {
+		req = req.Clone(ctx)
+		req.Body = &loggingBody{ReadCloser: req.Body, ctx: ctx, message: "http request body", method: req.Method, url: target}
+	}
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		slog.DebugContext(ctx, "http request failed", "method", req.Method, "url", target, "duration", time.Since(start))
+		return resp, err
+	}
+	slog.DebugContext(ctx, "http response", "method", req.Method, "url", target, "status", resp.StatusCode, "duration", time.Since(start), "headers", logHeaders(resp.Header))
+	if resp.Body != nil && resp.Body != http.NoBody {
+		resp.Body = &loggingBody{
+			ReadCloser: resp.Body, ctx: ctx, message: "http response body", method: req.Method, url: target,
+			stream: strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream"),
+		}
+	}
+	return resp, nil
+}
+
 // newHTTPClient returns an HTTP client, skipping TLS verification if insecure.
 func newHTTPClient(insecure bool) *http.Client {
-	if !insecure {
-		return http.DefaultClient
+	// Match the A2A SDK's default request timeout.
+	client := &http.Client{Timeout: 3 * time.Minute}
+	if insecure {
+		client.Timeout = 0
+		tr := http.DefaultTransport.(*http.Transport).Clone()
+		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // explicitly requested by the user
+		client.Transport = tr
 	}
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // explicitly requested by the user
-	return &http.Client{Transport: tr}
+	return withLoggingTransport(client)
+}
+
+func withLoggingTransport(client *http.Client) *http.Client {
+	copy := *client
+	transport := copy.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	copy.Transport = loggingTransport{base: transport}
+	return &copy
 }
 
 // Connect establishes or re-establishes connection to the A2A agent.
@@ -203,9 +312,15 @@ func (c *Client) Connect(ctx context.Context) error {
 
 	// Try resolving agent card first
 	httpClient := newHTTPClient(c.insecure)
-	resolver := agentcard.DefaultResolver
-	if c.insecure {
-		resolver = agentcard.NewResolver(httpClient)
+	resolver := agentcard.NewResolver(httpClient)
+	if !c.insecure {
+		resolverCopy := *agentcard.DefaultResolver
+		cardClient := resolverCopy.Client
+		if cardClient == nil {
+			cardClient = &http.Client{Timeout: 30 * time.Second}
+		}
+		resolverCopy.Client = withLoggingTransport(cardClient)
+		resolver = &resolverCopy
 	}
 	var cardOpts []agentcard.ResolveOption
 	if authHeader != "" {
@@ -236,13 +351,8 @@ func (c *Client) Connect(ctx context.Context) error {
 				return FormatAuthHeader(c.authToken)
 			},
 		}),
-	}
-
-	if c.insecure {
-		factoryOpts = append(factoryOpts,
-			a2aclient.WithJSONRPCTransport(httpClient),
-			a2aclient.WithRESTTransport(httpClient),
-		)
+		a2aclient.WithJSONRPCTransport(httpClient),
+		a2aclient.WithRESTTransport(httpClient),
 	}
 
 	var createErr error
