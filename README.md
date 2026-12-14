@@ -45,6 +45,12 @@ Connect using the agent's base URL (a2term will resolve the Agent Card at `/.wel
 ./a2term --agent http://localhost:8080
 ```
 
+For an agent hosted under a path, include that path in the base URL:
+
+```bash
+./a2term --agent http://localhost:8080/stream
+```
+
 Or connect directly with a specific Agent Card URL:
 
 ```bash

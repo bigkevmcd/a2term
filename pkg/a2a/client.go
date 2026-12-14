@@ -340,7 +340,12 @@ func (c *Client) Connect(ctx context.Context) error {
 			card, err = resolver.Resolve(ctx, c.cardURL, cardOpts...)
 		}
 	} else if c.baseURL != "" {
-		card, err = resolver.Resolve(ctx, c.baseURL, cardOpts...)
+		opts := append([]agentcard.ResolveOption{agentcard.WithPath(".well-known/agent-card.json")}, cardOpts...)
+		card, err = resolver.Resolve(ctx, c.baseURL, opts...)
+		if err != nil {
+			// Preserve support for URLs that already point directly to a card.
+			card, err = resolver.Resolve(ctx, c.baseURL, cardOpts...)
+		}
 	}
 
 	factoryOpts := []a2aclient.FactoryOption{
@@ -688,7 +693,7 @@ func (c *Client) StreamMessage(ctx context.Context, text string, onChunk func(pa
 			}
 		case *a2a.TaskArtifactUpdateEvent:
 			if ev.Artifact != nil && len(ev.Artifact.Parts) > 0 {
-				onChunk(ev.Artifact.Parts, ev.LastChunk, nil)
+				onChunk(ev.Artifact.Parts, false, nil)
 			}
 		case *a2a.Task:
 			isTerminal := ev.Status.State.Terminal()
@@ -712,7 +717,7 @@ func (c *Client) StreamMessage(ctx context.Context, text string, onChunk func(pa
 					}
 				}
 			}
-			if len(parts) > 0 {
+			if len(parts) > 0 || isTerminal {
 				onChunk(parts, isTerminal, nil)
 			}
 			if isTerminal {
