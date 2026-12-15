@@ -1097,3 +1097,159 @@ func TestHTTPDebugLogging(t *testing.T) {
 		})
 	}
 }
+
+func TestSendMessageSendsJSONInputAsDataWhenCardOnlyAcceptsJSON(t *testing.T) {
+	server, requests := inputModesServer(t, []string{"application/json"})
+	client := connectedClient(t, server.URL)
+
+	if _, err := client.SendMessage(t.Context(), `{"testing":"value"}`); err != nil {
+		t.Fatalf("SendMessage failed: %v", err)
+	}
+
+	got := (<-requests)["params"].(map[string]any)["message"].(map[string]any)["parts"]
+	want := []any{map[string]any{
+		"data":      map[string]any{"testing": "value"},
+		"mediaType": "application/json",
+	}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("parts mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestSendMessageRejectsNonJSONInputWhenCardOnlyAcceptsJSON(t *testing.T) {
+	server, requests := inputModesServer(t, []string{"application/json"})
+	client := connectedClient(t, server.URL)
+
+	if _, err := client.SendMessage(t.Context(), "hello"); err == nil {
+		t.Fatal("expected an error for input that is not JSON")
+	}
+	if len(requests) != 0 {
+		t.Errorf("expected nothing to be sent, got %d request(s)", len(requests))
+	}
+}
+
+func TestSendMessageSendsTextWhenCardAcceptsTextAndJSON(t *testing.T) {
+	server, requests := inputModesServer(t, []string{"application/json", "text/plain"})
+	client := connectedClient(t, server.URL)
+
+	if _, err := client.SendMessage(t.Context(), `{"testing":"value"}`); err != nil {
+		t.Fatalf("SendMessage failed: %v", err)
+	}
+
+	got := (<-requests)["params"].(map[string]any)["message"].(map[string]any)["parts"]
+	want := []any{map[string]any{"text": `{"testing":"value"}`}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("parts mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestStreamMessageRejectsNonJSONInputWhenCardOnlyAcceptsJSON(t *testing.T) {
+	server, requests := inputModesServer(t, []string{"application/json"})
+	client := connectedClient(t, server.URL)
+
+	err := client.StreamMessage(t.Context(), "hello", func([]*a2a.Part, bool, error) {})
+	if err == nil {
+		t.Fatal("expected an error for input that is not JSON")
+	}
+	if len(requests) != 0 {
+		t.Errorf("expected nothing to be sent, got %d request(s)", len(requests))
+	}
+}
+
+func TestSendA2UIActionOmitsTextPartWhenCardOnlyAcceptsJSON(t *testing.T) {
+	server, requests := inputModesServer(t, []string{"application/json"})
+	client := connectedClient(t, server.URL)
+
+	_, err := client.SendA2UIAction(t.Context(), "go", "surface-1", "button-1", map[string]any{}, nil)
+	if err != nil {
+		t.Fatalf("SendA2UIAction failed: %v", err)
+	}
+
+	parts := (<-requests)["params"].(map[string]any)["message"].(map[string]any)["parts"].([]any)
+	if len(parts) != 1 {
+		t.Fatalf("expected one part, got %d: %v", len(parts), parts)
+	}
+	if _, ok := parts[0].(map[string]any)["data"]; !ok {
+		t.Errorf("expected a data part, got %v", parts[0])
+	}
+}
+
+func TestSendA2UIActionKeepsTextPartWhenCardAcceptsText(t *testing.T) {
+	server, requests := inputModesServer(t, nil)
+	client := connectedClient(t, server.URL)
+
+	_, err := client.SendA2UIAction(t.Context(), "go", "surface-1", "button-1", map[string]any{}, nil)
+	if err != nil {
+		t.Fatalf("SendA2UIAction failed: %v", err)
+	}
+
+	parts := (<-requests)["params"].(map[string]any)["message"].(map[string]any)["parts"].([]any)
+	if len(parts) != 2 {
+		t.Errorf("expected a data part and a text part, got %d: %v", len(parts), parts)
+	}
+}
+
+func TestSendMessageDeclaresAcceptedOutputModes(t *testing.T) {
+	server, requests := inputModesServer(t, nil)
+	client := connectedClient(t, server.URL)
+
+	if _, err := client.SendMessage(t.Context(), "hello"); err != nil {
+		t.Fatalf("SendMessage failed: %v", err)
+	}
+
+	got := (<-requests)["params"].(map[string]any)["configuration"].(map[string]any)["acceptedOutputModes"]
+	want := []any{"text/plain", "application/json", "application/a2ui+json", "application/json+a2ui"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("acceptedOutputModes mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// inputModesServer serves a JSON-RPC agent whose card declares inputModes, and
+// publishes each JSON-RPC request it receives on the returned channel.
+func inputModesServer(t *testing.T, inputModes []string) (*httptest.Server, <-chan map[string]any) {
+	t.Helper()
+	requests := make(chan map[string]any, 10)
+	mux := http.NewServeMux()
+	var serverURL string
+	mux.HandleFunc("/.well-known/agent-card.json", func(w http.ResponseWriter, _ *http.Request) {
+		card := a2a.AgentCard{
+			Name:              "Modes Agent",
+			DefaultInputModes: inputModes,
+			SupportedInterfaces: []*a2a.AgentInterface{{
+				URL:             serverURL,
+				ProtocolBinding: a2a.TransportProtocolJSONRPC,
+				ProtocolVersion: a2a.Version,
+			}},
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(card)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		requests <- req
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      req["id"],
+			"result": map[string]any{"message": map[string]any{
+				"messageId": "resp-1",
+				"role":      "ROLE_AGENT",
+				"parts":     []map[string]any{{"text": "ok"}},
+			}},
+		})
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	serverURL = server.URL
+	return server, requests
+}
+
+func connectedClient(t *testing.T, url string) *a2aclient.Client {
+	t.Helper()
+	client, err := a2aclient.NewClient(t.Context(), a2aclient.ClientOptions{AgentURL: url})
+	if err != nil {
+		t.Fatalf("failed to create client: %v", err)
+	}
+	return client
+}

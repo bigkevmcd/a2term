@@ -452,6 +452,49 @@ func (c *Client) ResetSession() {
 	c.contextID = ""
 }
 
+// userInputPart encodes the user's text for the agent. Agents whose card
+// declares input modes without text are sent the text as a JSON data part, so
+// the text must be valid JSON; all other agents get a plain text part.
+func userInputPart(card *a2a.AgentCard, text string) (*a2a.Part, error) {
+	if acceptsText(card) || !acceptsInputMode(card, "application/json") {
+		return a2a.NewTextPart(text), nil
+	}
+	var value any
+	if err := json.Unmarshal([]byte(text), &value); err != nil {
+		return nil, fmt.Errorf("agent only accepts application/json, input is not valid JSON: %w", err)
+	}
+	part := a2a.NewDataPart(value)
+	part.MediaType = "application/json"
+	return part, nil
+}
+
+// acceptsText reports whether the agent may be sent plain text parts.
+func acceptsText(card *a2a.AgentCard) bool {
+	return card == nil || acceptsInputMode(card, "text/plain")
+}
+
+// sendConfig declares the output modes this client can render.
+func sendConfig() *a2a.SendMessageConfig {
+	return &a2a.SendMessageConfig{
+		AcceptedOutputModes: []string{"text/plain", "application/json", A2UIMIMEType, A2UIMIMETypeLegacy},
+	}
+}
+
+// acceptsInputMode reports whether the card's default input modes allow mode.
+// A card that declares no modes is taken to accept anything.
+func acceptsInputMode(card *a2a.AgentCard, mode string) bool {
+	if len(card.DefaultInputModes) == 0 {
+		return true
+	}
+	family, _, _ := strings.Cut(mode, "/")
+	for _, m := range card.DefaultInputModes {
+		if m == mode || m == "*/*" || m == family+"/*" {
+			return true
+		}
+	}
+	return false
+}
+
 // SendMessage sends a user message and returns the response parts.
 func (c *Client) SendMessage(ctx context.Context, text string) ([]*a2a.Part, error) {
 	c.mu.Lock()
@@ -465,10 +508,16 @@ func (c *Client) SendMessage(ctx context.Context, text string) ([]*a2a.Part, err
 		ContextID: c.contextID,
 	}
 
-	userMsg := a2a.NewMessageForTask(a2a.MessageRoleUser, taskInfo, a2a.NewTextPart(text))
+	part, err := userInputPart(c.card, text)
+	if err != nil {
+		c.mu.Unlock()
+		return nil, err
+	}
+	userMsg := a2a.NewMessageForTask(a2a.MessageRoleUser, taskInfo, part)
 	applyClientCapabilities(userMsg)
 	req := &a2a.SendMessageRequest{
 		Message: userMsg,
+		Config:  sendConfig(),
 	}
 	client := c.client
 	c.mu.Unlock()
@@ -528,10 +577,13 @@ func (c *Client) SendA2UIAction(ctx context.Context, actionName string, surfaceI
 		"mimeType": A2UIMIMEType,
 	}
 
-	jsonBytes, _ := json.Marshal(clientMsg)
-	textPart := a2a.NewTextPart(string(jsonBytes))
+	parts := []*a2a.Part{dataPart}
+	if acceptsText(c.card) {
+		jsonBytes, _ := json.Marshal(clientMsg)
+		parts = append(parts, a2a.NewTextPart(string(jsonBytes)))
+	}
 
-	userMsg := a2a.NewMessageForTask(a2a.MessageRoleUser, taskInfo, dataPart, textPart)
+	userMsg := a2a.NewMessageForTask(a2a.MessageRoleUser, taskInfo, parts...)
 	applyClientCapabilities(userMsg)
 	if clientDataModel != nil {
 		userMsg.SetMeta(ClientDataModelKey, clientDataModel)
@@ -539,6 +591,7 @@ func (c *Client) SendA2UIAction(ctx context.Context, actionName string, surfaceI
 
 	req := &a2a.SendMessageRequest{
 		Message: userMsg,
+		Config:  sendConfig(),
 	}
 	client := c.client
 	c.mu.Unlock()
@@ -638,10 +691,16 @@ func (c *Client) StreamMessage(ctx context.Context, text string, onChunk func(pa
 		ContextID: c.contextID,
 	}
 
-	userMsg := a2a.NewMessageForTask(a2a.MessageRoleUser, taskInfo, a2a.NewTextPart(text))
+	part, err := userInputPart(c.card, text)
+	if err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	userMsg := a2a.NewMessageForTask(a2a.MessageRoleUser, taskInfo, part)
 	applyClientCapabilities(userMsg)
 	req := &a2a.SendMessageRequest{
 		Message: userMsg,
+		Config:  sendConfig(),
 	}
 	client := c.client
 	c.mu.Unlock()
