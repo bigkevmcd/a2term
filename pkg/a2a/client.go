@@ -32,6 +32,7 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2aclient"
 	"github.com/a2aproject/a2a-go/v2/a2aclient/agentcard"
+	"golang.org/x/oauth2"
 
 	"github.com/muncus/a2term/pkg/a2ui"
 	"github.com/muncus/a2term/pkg/agent"
@@ -82,6 +83,7 @@ type Client struct {
 	baseURL   string
 	cardURL   string
 	authToken string
+	tokens    oauth2.TokenSource
 	insecure  bool
 	pollEvery time.Duration
 	card      *a2a.AgentCard
@@ -95,6 +97,9 @@ type ClientOptions struct {
 	AgentURL  string
 	CardURL   string
 	AuthToken string
+	// TokenSource supplies bearer tokens, refreshing them as needed. A static AuthToken, when set,
+	// takes precedence.
+	TokenSource oauth2.TokenSource
 	// Insecure disables TLS certificate verification (e.g. for self-signed servers).
 	Insecure bool
 	// PollInterval is how often Follow reads a task. It defaults to two seconds.
@@ -113,12 +118,16 @@ func FormatAuthHeader(token string) string {
 }
 
 type authInterceptor struct {
-	getAuthHeader func() string
+	getAuthHeader func() (string, error)
 }
 
 func (a *authInterceptor) Before(ctx context.Context, req *a2aclient.Request) (context.Context, any, error) {
 	if a.getAuthHeader != nil {
-		if header := a.getAuthHeader(); header != "" {
+		header, err := a.getAuthHeader()
+		if err != nil {
+			return ctx, nil, err
+		}
+		if header != "" {
 			if req.ServiceParams == nil {
 				req.ServiceParams = make(a2aclient.ServiceParams)
 			}
@@ -132,12 +141,32 @@ func (a *authInterceptor) After(ctx context.Context, resp *a2aclient.Response) e
 	return nil
 }
 
+// authHeader returns the Authorization header value for the next request: the static token if one
+// is set, otherwise a token from the token source, otherwise empty.
+func (c *Client) authHeader() (string, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.authHeaderLocked()
+}
+
+func (c *Client) authHeaderLocked() (string, error) {
+	if c.authToken != "" || c.tokens == nil {
+		return FormatAuthHeader(c.authToken), nil
+	}
+	tok, err := c.tokens.Token()
+	if err != nil {
+		return "", fmt.Errorf("%w: obtaining token: %v", agent.ErrAuthFailed, err)
+	}
+	return FormatAuthHeader(tok.AccessToken), nil
+}
+
 // NewClient initializes a new A2A client given an Agent URL or Card URL.
 func NewClient(ctx context.Context, opts ClientOptions) (*Client, error) {
 	c := &Client{
 		baseURL:   strings.TrimRight(opts.AgentURL, "/"),
 		cardURL:   opts.CardURL,
 		authToken: opts.AuthToken,
+		tokens:    opts.TokenSource,
 		insecure:  opts.Insecure,
 		pollEvery: opts.PollInterval,
 	}
@@ -274,6 +303,12 @@ func (t loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // newHTTPClient returns an HTTP client, skipping TLS verification if insecure.
 func newHTTPClient(insecure bool) *http.Client {
+	return withLoggingTransport(newPlainHTTPClient(insecure))
+}
+
+// newPlainHTTPClient is newHTTPClient without request and response logging, for exchanges whose bodies
+// hold credentials.
+func newPlainHTTPClient(insecure bool) *http.Client {
 	// Match the A2A SDK's default request timeout.
 	client := &http.Client{Timeout: 3 * time.Minute}
 	if insecure {
@@ -282,7 +317,7 @@ func newHTTPClient(insecure bool) *http.Client {
 		tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // explicitly requested by the user
 		client.Transport = tr
 	}
-	return withLoggingTransport(client)
+	return client
 }
 
 func withLoggingTransport(client *http.Client) *http.Client {
@@ -308,7 +343,10 @@ func (c *Client) Connect(ctx context.Context) error {
 		targetURL = c.baseURL
 	}
 
-	authHeader := FormatAuthHeader(c.authToken)
+	authHeader, err := c.authHeaderLocked()
+	if err != nil {
+		return err
+	}
 
 	// Try resolving agent card first
 	httpClient := newHTTPClient(c.insecure)
@@ -350,11 +388,7 @@ func (c *Client) Connect(ctx context.Context) error {
 
 	factoryOpts := []a2aclient.FactoryOption{
 		a2aclient.WithCallInterceptors(&authInterceptor{
-			getAuthHeader: func() string {
-				c.mu.RLock()
-				defer c.mu.RUnlock()
-				return FormatAuthHeader(c.authToken)
-			},
+			getAuthHeader: c.authHeader,
 		}),
 		a2aclient.WithJSONRPCTransport(httpClient),
 		a2aclient.WithRESTTransport(httpClient),

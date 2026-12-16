@@ -899,6 +899,19 @@ func TestModelAuthCommand(t *testing.T) {
 	}
 }
 
+func TestLoginCommandNeedsAnOAuthClient(t *testing.T) {
+	m := ui.NewModel(ui.Config{AgentURL: "http://agent.example.com"})
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+	model := updated.(ui.Model)
+
+	model.CommandForTest("/login")
+
+	content := model.ChatViewportContentForTest()
+	if !strings.Contains(content, "--oauth-client-id") {
+		t.Errorf("expected a hint about --oauth-client-id, got %q", content)
+	}
+}
+
 func TestModelThinkingSpinnerInFooterStatusLine(t *testing.T) {
 	mockClient := &a2uiTestClient{}
 	m := ui.NewModel(ui.Config{

@@ -39,6 +39,10 @@ func main() {
 	authFlag := flag.String("auth", "", "Bearer token for authorization header")
 	flag.StringVar(agentFlag, "a", "", "Short for --agent")
 	flag.StringVar(cardFlag, "c", "", "Short for --card")
+	oauthClientIDFlag := flag.String("oauth-client-id", "", "OAuth client ID used by /login (or A2A_OAUTH_CLIENT_ID)")
+	oauthClientSecretFlag := flag.String("oauth-client-secret", "", "OAuth client secret used by /login (or A2A_OAUTH_CLIENT_SECRET)")
+	oauthIssuerFlag := flag.String("oauth-issuer", "", "OAuth issuer URL for /login, discovered instead of using the agent card (or A2A_OAUTH_ISSUER)")
+	oauthPortFlag := flag.Int("oauth-redirect-port", 0, "Fixed loopback port for the /login redirect, http://127.0.0.1:<port>/callback (default: random)")
 	insecureFlag := flag.Bool("insecure", false, "Skip TLS certificate verification (for self-signed HTTPS servers)")
 	flag.BoolVar(insecureFlag, "k", false, "Short for --insecure")
 	timeoutFlag := flag.Duration("timeout", 2*time.Minute, "Timeout for agent actions (e.g. 2m, 120s)")
@@ -81,6 +85,28 @@ func main() {
 		authToken = os.Getenv("A2A_AUTH_TOKEN")
 	}
 
+	oauthClientID := *oauthClientIDFlag
+	if oauthClientID == "" {
+		oauthClientID = os.Getenv("A2A_OAUTH_CLIENT_ID")
+	}
+	oauthClientSecret := *oauthClientSecretFlag
+	if oauthClientSecret == "" {
+		oauthClientSecret = os.Getenv("A2A_OAUTH_CLIENT_SECRET")
+	}
+
+	oauthIssuer := *oauthIssuerFlag
+	if oauthIssuer == "" {
+		oauthIssuer = os.Getenv("A2A_OAUTH_ISSUER")
+	}
+	oauthPort := *oauthPortFlag
+	if oauthPort == 0 {
+		oauthPort, _ = strconv.Atoi(os.Getenv("A2A_OAUTH_REDIRECT_PORT"))
+	}
+	oauthListenAddr := ""
+	if oauthPort != 0 {
+		oauthListenAddr = fmt.Sprintf("127.0.0.1:%d", oauthPort)
+	}
+
 	insecure := *insecureFlag
 	if !insecure {
 		insecure, _ = strconv.ParseBool(os.Getenv("A2A_INSECURE"))
@@ -103,7 +129,12 @@ func main() {
 		CardURL:   cardURL,
 		AuthToken: authToken,
 		Insecure:  insecure,
-		Timeout:   *timeoutFlag,
+
+		OAuthClientID:     oauthClientID,
+		OAuthClientSecret: oauthClientSecret,
+		OAuthListenAddr:   oauthListenAddr,
+		OAuthIssuer:       oauthIssuer,
+		Timeout:           *timeoutFlag,
 	}
 
 	model := ui.NewModel(cfg)

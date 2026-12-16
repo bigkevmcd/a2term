@@ -147,11 +147,19 @@ func (m *Model) handleAgentError(msg agentErrorMsg) (tea.Model, tea.Cmd) {
 		},
 	}
 	m.items = append(m.items, NewDiagnosticItem(uuid.NewString(), diag))
+
+	// Log in on the user's behalf, once: a token which is then rejected is for the user to look at.
+	var cmd tea.Cmd
+	if m.authFailed && m.oauthClientID != "" && m.tokens == nil {
+		m.items = append(m.items, NewSystemItem(uuid.NewString(), "Authentication is required. Starting an OAuth login..."))
+		cmd = m.startLogin()
+	}
+
 	m.updateViewportContent()
 	m.chatViewport.GotoBottom()
 	m.logsViewport.GotoBottom()
 	m.syncActiveViewportMirror()
-	return *m, nil
+	return *m, cmd
 }
 
 func (m *Model) handleReconnectSuccess(msg reconnectSuccessMsg) (tea.Model, tea.Cmd) {

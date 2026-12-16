@@ -16,6 +16,7 @@ package ui
 
 import (
 	"fmt"
+	"golang.org/x/oauth2"
 	"strings"
 	"time"
 
@@ -58,6 +59,18 @@ type (
 		client    agent.Client
 		agentName string
 		targetURL string
+	}
+
+	// loginURLMsg carries the authorization URL for the user, and the command which waits for the login.
+	loginURLMsg struct {
+		url  string
+		wait tea.Cmd
+	}
+
+	// loginDoneMsg reports the end of a /login.
+	loginDoneMsg struct {
+		tokens oauth2.TokenSource
+		err    error
 	}
 
 	toastClearMsg struct{}
@@ -210,6 +223,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case reconnectSuccessMsg:
 		return (&m).handleReconnectSuccess(msg)
+
+	case loginURLMsg:
+		return (&m).handleLoginURL(msg)
+
+	case loginDoneMsg:
+		return (&m).handleLoginDone(msg)
 
 	case tuilog.LogMsg:
 		content := msg.Message

@@ -43,7 +43,8 @@ func (m *Model) handleCommand(cmdStr string) (tea.Model, tea.Cmd) {
 		sb.WriteString("  /history [clear] - Show recent prompt history or clear it\n")
 		sb.WriteString("  /agent <url>     - Connect to an agent endpoint\n")
 		sb.WriteString("  /card [url]      - Show the current agent card / connect via card URL\n")
-		sb.WriteString("  /auth <token>    - Set or update bearer authorization token\n\n")
+		sb.WriteString("  /auth <token>    - Set or update bearer authorization token\n")
+		sb.WriteString("  /login           - Sign in with OAuth, as the agent card describes\n\n")
 		sb.WriteString("⌨️ Keybindings:\n")
 		sb.WriteString("  [F1..F3] / [Shift+←/→] - Switch or cycle tabs\n")
 		sb.WriteString("  [Tab] / [Shift+Tab]    - Cycle tabs, or controls on a focused surface\n")
@@ -141,7 +142,7 @@ func (m *Model) handleCommand(cmdStr string) (tea.Model, tea.Cmd) {
 			m.isLoading = true
 			m.status = "Connecting..."
 			m.updateViewportContent()
-			return *m, m.reconnectCmd(a2aclient.ClientOptions{AgentURL: url, AuthToken: m.authToken, Insecure: m.insecure}, url)
+			return *m, m.reconnectCmd(a2aclient.ClientOptions{AgentURL: url, AuthToken: m.authToken, TokenSource: m.tokens, Insecure: m.insecure}, url)
 		}
 
 	case "/card":
@@ -171,7 +172,7 @@ func (m *Model) handleCommand(cmdStr string) (tea.Model, tea.Cmd) {
 			m.isLoading = true
 			m.status = "Resolving card..."
 			m.updateViewportContent()
-			return *m, m.reconnectCmd(a2aclient.ClientOptions{CardURL: url, AuthToken: m.authToken, Insecure: m.insecure}, url)
+			return *m, m.reconnectCmd(a2aclient.ClientOptions{CardURL: url, AuthToken: m.authToken, TokenSource: m.tokens, Insecure: m.insecure}, url)
 		}
 
 	case "/auth":
@@ -191,10 +192,10 @@ func (m *Model) handleCommand(cmdStr string) (tea.Model, tea.Cmd) {
 				m.items = append(m.items, NewSystemItem(uuid.NewString(), "Bearer authorization token updated."))
 			}
 			target := m.agentURL
-			opts := a2aclient.ClientOptions{AgentURL: target, AuthToken: m.authToken, Insecure: m.insecure}
+			opts := a2aclient.ClientOptions{AgentURL: target, AuthToken: m.authToken, TokenSource: m.tokens, Insecure: m.insecure}
 			if target == "" {
 				target = m.cardURL
-				opts = a2aclient.ClientOptions{CardURL: target, AuthToken: m.authToken, Insecure: m.insecure}
+				opts = a2aclient.ClientOptions{CardURL: target, AuthToken: m.authToken, TokenSource: m.tokens, Insecure: m.insecure}
 			}
 			if target != "" {
 				m.isLoading = true
@@ -203,6 +204,9 @@ func (m *Model) handleCommand(cmdStr string) (tea.Model, tea.Cmd) {
 				return *m, m.reconnectCmd(opts, target)
 			}
 		}
+
+	case "/login":
+		return *m, m.startLogin()
 
 	case "/quit", "/exit":
 		return *m, tea.Quit
@@ -258,6 +262,9 @@ func formatAgentCard(card *a2a.AgentCard) string {
 			}
 		}
 	}
+	if security := formatSecurity(card); security != "" {
+		sb.WriteString("\n" + security + "\n")
+	}
 	if len(card.Skills) > 0 {
 		sb.WriteString("\nSkills\n")
 		for _, skill := range card.Skills {
@@ -268,6 +275,9 @@ func formatAgentCard(card *a2a.AgentCard) string {
 			sb.WriteString("\n")
 			if skill.Description != "" {
 				fmt.Fprintf(&sb, "    %s\n", skill.Description)
+			}
+			if len(skill.SecurityRequirements) > 0 {
+				fmt.Fprintf(&sb, "    Requires one of: %s\n", formatRequirements(skill.SecurityRequirements))
 			}
 			for _, field := range []struct {
 				label  string

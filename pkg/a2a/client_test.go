@@ -23,11 +23,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/google/go-cmp/cmp"
+	"golang.org/x/oauth2"
 
 	a2aclient "github.com/muncus/a2term/pkg/a2a"
 	"github.com/muncus/a2term/pkg/agent"
@@ -1201,6 +1203,107 @@ func TestSendMessageDeclaresAcceptedOutputModes(t *testing.T) {
 	want := []any{"text/plain", "application/json", "application/a2ui+json", "application/json+a2ui"}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("acceptedOutputModes mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestTokenSourceSuppliesTheBearerTokenToCardAndCalls(t *testing.T) {
+	server, authHeaders := authRecordingServer(t)
+	tokens := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "from-source"})
+
+	client, err := a2aclient.NewClient(t.Context(), a2aclient.ClientOptions{AgentURL: server.URL, TokenSource: tokens})
+	if err != nil {
+		t.Fatalf("failed to create client: %v", err)
+	}
+	if _, err := client.SendMessage(t.Context(), "hello"); err != nil {
+		t.Fatalf("SendMessage failed: %v", err)
+	}
+
+	want := []string{"Bearer from-source", "Bearer from-source"}
+	if diff := cmp.Diff(want, authHeaders()); diff != "" {
+		t.Errorf("Authorization headers mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestTokenSourceFailureIsAnAuthFailure(t *testing.T) {
+	server, _ := authRecordingServer(t)
+	tokens := oauth2.TokenSource(failingTokenSource{errors.New("token endpoint down")})
+
+	_, err := a2aclient.NewClient(t.Context(), a2aclient.ClientOptions{AgentURL: server.URL, TokenSource: tokens})
+
+	if !errors.Is(err, agent.ErrAuthFailed) {
+		t.Errorf("expected ErrAuthFailed, got %v", err)
+	}
+}
+
+func TestStaticTokenTakesPrecedenceOverTokenSource(t *testing.T) {
+	server, authHeaders := authRecordingServer(t)
+	tokens := oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "from-source"})
+
+	_, err := a2aclient.NewClient(t.Context(), a2aclient.ClientOptions{AgentURL: server.URL, AuthToken: "static", TokenSource: tokens})
+	if err != nil {
+		t.Fatalf("failed to create client: %v", err)
+	}
+
+	if diff := cmp.Diff([]string{"Bearer static"}, authHeaders()); diff != "" {
+		t.Errorf("Authorization headers mismatch (-want +got):\n%s", diff)
+	}
+}
+
+type failingTokenSource struct{ err error }
+
+func (f failingTokenSource) Token() (*oauth2.Token, error) { return nil, f.err }
+
+// authRecordingServer serves a JSON-RPC agent and returns the Authorization
+// header of each request it has received, in order.
+func authRecordingServer(t *testing.T) (*httptest.Server, func() []string) {
+	return authRecordingServerWithCard(t, &a2a.AgentCard{Name: "Auth Recording Agent"})
+}
+
+// authRecordingServerWithCard is authRecordingServer serving the given card, to which it adds its own
+// interface.
+func authRecordingServerWithCard(t *testing.T, card *a2a.AgentCard) (*httptest.Server, func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var seen []string
+	mux := http.NewServeMux()
+	var serverURL string
+	record := func(r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		seen = append(seen, r.Header.Get("Authorization"))
+	}
+	mux.HandleFunc("/.well-known/agent-card.json", func(w http.ResponseWriter, r *http.Request) {
+		record(r)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(card)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		record(r)
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      req["id"],
+			"result": map[string]any{"message": map[string]any{
+				"messageId": "resp-1",
+				"role":      "ROLE_AGENT",
+				"parts":     []map[string]any{{"text": "ok"}},
+			}},
+		})
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	serverURL = server.URL
+	card.SupportedInterfaces = []*a2a.AgentInterface{{
+		URL:             serverURL,
+		ProtocolBinding: a2a.TransportProtocolJSONRPC,
+		ProtocolVersion: a2a.Version,
+	}}
+	return server, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), seen...)
 	}
 }
 

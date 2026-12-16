@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"golang.org/x/oauth2"
 	"strings"
 	"time"
 
@@ -57,7 +58,14 @@ type Model struct {
 	cardURL   string
 	authToken string
 	insecure  bool
-	items     []FeedItem
+	// oauthClientID and oauthClientSecret identify this client to the agent's authorization server.
+	oauthClientID     string
+	oauthClientSecret string
+	oauthListenAddr   string
+	oauthIssuer       string
+	// tokens supplies the bearer token obtained by /login.
+	tokens oauth2.TokenSource
+	items  []FeedItem
 
 	activeTab        Tab
 	chatViewport     viewport.Model
@@ -101,13 +109,20 @@ type Model struct {
 
 // Config holds initial settings for creating a new Model.
 type Config struct {
-	Client     agent.Client
-	AgentURL   string
-	CardURL    string
-	AuthToken  string
-	Insecure   bool
-	Timeout    time.Duration
-	InitialErr error
+	Client    agent.Client
+	AgentURL  string
+	CardURL   string
+	AuthToken string
+	// OAuthClientID and OAuthClientSecret are used by /login.
+	OAuthClientID     string
+	OAuthClientSecret string
+	// OAuthListenAddr is where /login listens for the redirect, e.g. 127.0.0.1:8085. Empty picks a port.
+	OAuthListenAddr string
+	// OAuthIssuer, when set, is discovered for the login endpoints instead of reading them from the card.
+	OAuthIssuer string
+	Insecure    bool
+	Timeout     time.Duration
+	InitialErr  error
 }
 
 // NewModel initializes the Bubble Tea application model.
@@ -178,6 +193,10 @@ func NewModel(cfg Config) Model {
 		agentURL:            cfg.AgentURL,
 		cardURL:             cfg.CardURL,
 		authToken:           cfg.AuthToken,
+		oauthClientID:       cfg.OAuthClientID,
+		oauthClientSecret:   cfg.OAuthClientSecret,
+		oauthListenAddr:     cfg.OAuthListenAddr,
+		oauthIssuer:         cfg.OAuthIssuer,
 		insecure:            cfg.Insecure,
 		actionTimeout:       actionTimeout,
 		items:               make([]FeedItem, 0),
@@ -246,10 +265,11 @@ func (m Model) Init() tea.Cmd {
 			target = m.cardURL
 		}
 		cmds = append(cmds, m.reconnectCmd(a2aclient.ClientOptions{
-			AgentURL:  m.agentURL,
-			CardURL:   m.cardURL,
-			AuthToken: m.authToken,
-			Insecure:  m.insecure,
+			AgentURL:    m.agentURL,
+			CardURL:     m.cardURL,
+			AuthToken:   m.authToken,
+			TokenSource: m.tokens,
+			Insecure:    m.insecure,
 		}, target))
 	}
 	return tea.Batch(cmds...)

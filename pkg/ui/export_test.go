@@ -19,6 +19,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/a2aproject/a2a-go/v2/a2a"
+	"golang.org/x/oauth2"
+
+	"github.com/muncus/a2term/pkg/agent"
 )
 
 // Export internal messages and inspectors for testing in ui_test package
@@ -214,4 +217,24 @@ func (m *Model) SendForTest(text string) tea.Cmd {
 // CommandForTest runs a slash command as the user would.
 func (m *Model) CommandForTest(command string) {
 	m.handleCommand(command)
+}
+
+// FormatAgentCardForTest exposes formatAgentCard.
+func FormatAgentCardForTest(card *a2a.AgentCard) string {
+	return formatAgentCard(card)
+}
+
+// AuthFailureMsgForTest returns the message the model gets when a request fails for want of authentication.
+func AuthFailureMsgForTest(target string) tea.Msg {
+	return agentErrorMsg{err: agent.ErrAuthFailed, target: target, phase: "SendMessage Execution"}
+}
+
+// SetTokensForTest gives the model a login token source.
+func (m *Model) SetTokensForTest(tokens oauth2.TokenSource) {
+	m.tokens = tokens
+}
+
+// StatusForTest returns the status shown in the header.
+func (m Model) StatusForTest() string {
+	return m.status
 }

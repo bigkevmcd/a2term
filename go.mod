@@ -11,6 +11,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/joestump-agent/a2tea v0.1.0
 	github.com/tmc/a2ui v0.0.0-20260605070129-b42a8925e473
+	golang.org/x/oauth2 v0.38.0
 )
 
 require (
