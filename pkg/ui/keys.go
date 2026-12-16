@@ -53,6 +53,16 @@ func (m *Model) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return *m, m.PrevTab()
 	case "shift+right":
 		return *m, m.NextTab()
+	case "tab", "shift+tab":
+		hasFocusedSurface := m.activeTab == TabSurfaces &&
+			m.focusedSurfaceIndex >= 0 && m.focusedSurfaceIndex < len(m.items) &&
+			m.items[m.focusedSurfaceIndex].Surface != nil
+		if !hasFocusedSurface {
+			if keyStr == "shift+tab" {
+				return *m, m.PrevTab()
+			}
+			return *m, m.NextTab()
+		}
 	}
 
 	// 2. Global scrollback navigation shortcuts (scrolls the currently active tab's viewport)
@@ -199,13 +209,6 @@ func (m *Model) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	// --- TAB: CHAT ---
 	if m.activeTab == TabChat {
-		if keyStr == "tab" {
-			surfaces := m.FindSurfaceIndices()
-			if len(surfaces) > 0 {
-				return *m, m.SetActiveTab(TabSurfaces)
-			}
-		}
-
 		if keyStr == "esc" {
 			if m.input.Value() != "" {
 				m.input.SetValue("")

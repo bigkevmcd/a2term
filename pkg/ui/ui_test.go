@@ -1147,6 +1147,95 @@ func TestTabSwitchingKeybindings(t *testing.T) {
 	}
 }
 
+func TestTabCyclesWithoutFocusedSurface(t *testing.T) {
+	m := ui.NewModel(ui.Config{})
+	m.SetInputValueForTest("unfinished message")
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+
+	for _, step := range []struct {
+		key  tea.KeyPressMsg
+		want ui.Tab
+	}{
+		{tea.KeyPressMsg{Code: tea.KeyTab}, ui.TabSurfaces},
+		{tea.KeyPressMsg{Code: tea.KeyTab}, ui.TabLogs},
+		{tea.KeyPressMsg{Code: tea.KeyTab}, ui.TabChat},
+		{tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}, ui.TabLogs},
+		{tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}, ui.TabSurfaces},
+		{tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}, ui.TabChat},
+	} {
+		updated, _ = updated.Update(step.key)
+		model := updated.(ui.Model)
+		if model.ActiveTab() != step.want {
+			t.Fatalf("after %s got tab %v, want %v", step.key.String(), model.ActiveTab(), step.want)
+		}
+		if model.InputValue() != "unfinished message" {
+			t.Fatalf("input draft lost: %q", model.InputValue())
+		}
+	}
+}
+
+func TestTabNavigatesFocusedSurfaceControls(t *testing.T) {
+	m := ui.NewModel(ui.Config{})
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	updated, _ = updated.Update(ui.NewAgentResponseMsgForTest(`<a2ui-json>
+{
+  "version": "v0.9",
+  "updateComponents": {
+    "surfaceId": "tab-test",
+    "components": [
+      {"component": "Card", "id": "root", "child": "col"},
+      {"component": "Column", "id": "col", "children": ["btn1", "btn2"]},
+      {"component": "Button", "id": "btn1", "action": {"event": {"name": "first"}}, "child": "t1"},
+      {"component": "Text", "id": "t1", "text": "First"},
+      {"component": "Button", "id": "btn2", "action": {"event": {"name": "second"}}, "child": "t2"},
+      {"component": "Text", "id": "t2", "text": "Second"}
+    ]
+  }
+}
+</a2ui-json>`))
+	updated, _ = updated.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if updated.(ui.Model).ActiveTab() != ui.TabSurfaces {
+		t.Fatal("Tab did not enter the surfaces tab")
+	}
+
+	for _, step := range []struct {
+		key  tea.KeyPressMsg
+		want string
+	}{
+		{tea.KeyPressMsg{Code: tea.KeyTab}, "btn2"},
+		{tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}, "btn1"},
+	} {
+		updated, _ = updated.Update(step.key)
+		if updated.(ui.Model).ActiveTab() != ui.TabSurfaces {
+			t.Fatal("surface control navigation switched tabs")
+		}
+		var cmd tea.Cmd
+		updated, cmd = updated.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		if cmd == nil {
+			t.Fatal("expected button activation")
+		}
+		var id string
+		switch msg := cmd().(type) {
+		case event.ButtonClicked:
+			id = msg.ID
+		case tea.BatchMsg:
+			for _, batched := range msg {
+				if ev, ok := batched().(event.ButtonClicked); ok {
+					id = ev.ID
+				}
+			}
+		}
+		if id != step.want {
+			t.Fatalf("button event = %q, want %s", id, step.want)
+		}
+	}
+
+	updated, _ = updated.Update(tea.KeyPressMsg{Code: tea.KeyRight, Mod: tea.ModShift})
+	if updated.(ui.Model).ActiveTab() != ui.TabLogs {
+		t.Fatal("Shift+Right did not leave the focused surface")
+	}
+}
+
 func TestTabSlashCommands(t *testing.T) {
 	m := ui.NewModel(ui.Config{})
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})

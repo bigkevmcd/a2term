@@ -10,8 +10,9 @@
 - **A2UI Rendering**: [A2UI](http://a2ui.org) surfaces are automatically
     rendered in their own tab, separate from the agent chat.
 - **Full Keyboard Navigation & Focus**:
-  - `Tab`: Switch focus to active A2UI surfaces and cycle through interactive controls.
-  - `Shift+Tab` or `Ctrl+F`: Return focus to the chat input prompt.
+  - `Tab` / `Shift+Tab`: Cycle app tabs; on a focused surface, cycle its controls instead.
+  - `F1`–`F3`, `Alt+1`–`Alt+3`, or `Shift+Left` / `Shift+Right`: Switch app tabs, including while a surface is focused.
+  - `Ctrl+F`: Focus the next surface.
   - `Esc`: Dismiss modals or return focus to chat input.
   - `Enter`: Send message or activate focused button / submit form.
   - `PgUp` / `PgDn`: Scroll chat message viewport.

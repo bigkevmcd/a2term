@@ -419,7 +419,7 @@ func (m *Model) renderSurfaceFeedItem(idx int, item FeedItem) string {
 	if isFocused {
 		badge = m.styles.SurfaceFocusedBadge.Render(fmt.Sprintf("🎮 %s [ACTIVE FOCUS - Tab/Arrows to navigate, Enter to activate]", surfID))
 	} else {
-		badge = m.styles.SurfaceBadge.Render(fmt.Sprintf("📦 %s [Click or press Tab to focus]", surfID))
+		badge = m.styles.SurfaceBadge.Render(fmt.Sprintf("📦 %s [Click or press Ctrl+F to focus]", surfID))
 	}
 
 	surfaceContent := ""
