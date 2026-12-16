@@ -15,8 +15,12 @@
 package ui_test
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -26,6 +30,7 @@ import (
 	"github.com/joestump-agent/a2tea/event"
 	tmca2ui "github.com/tmc/a2ui"
 
+	a2aclient "github.com/muncus/a2term/pkg/a2a"
 	"github.com/muncus/a2term/pkg/agent"
 	"github.com/muncus/a2term/pkg/ui"
 )
@@ -94,6 +99,82 @@ func TestModelSlashCommands(t *testing.T) {
 	view = updated.View()
 	if !strings.Contains(view.Content, "Conversation history cleared") {
 		t.Errorf("expected /clear confirmation in view, got %q", view.Content)
+	}
+}
+
+type clientWithoutCard struct{ *a2uiTestClient }
+
+func (*clientWithoutCard) AgentCard() *a2a.AgentCard { return nil }
+
+func TestCardCommand(t *testing.T) {
+	var serverURL string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/.well-known/agent-card.json" {
+			http.NotFound(w, r)
+			return
+		}
+		card := a2a.AgentCard{
+			Name:         "Card test agent",
+			Description:  "Card test description",
+			Version:      "1.2",
+			Capabilities: a2a.AgentCapabilities{Streaming: true},
+			Skills: []a2a.AgentSkill{{
+				ID: "search", Name: "Search", Description: "Find things", Tags: []string{"lookup"},
+			}},
+			SupportedInterfaces: []*a2a.AgentInterface{{
+				URL: serverURL, ProtocolBinding: a2a.TransportProtocolJSONRPC, ProtocolVersion: a2a.Version,
+			}},
+		}
+		if err := json.NewEncoder(w).Encode(card); err != nil {
+			t.Errorf("encode card: %v", err)
+		}
+	}))
+	defer server.Close()
+	serverURL = server.URL
+
+	client, err := a2aclient.NewClient(context.Background(), a2aclient.ClientOptions{AgentURL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		name   string
+		client agent.Client
+		want   string
+	}{
+		{"connected", client, "Agent Card\n"},
+		{"disconnected", nil, "No agent connected"},
+		{"unavailable", &a2uiTestClient{}, "No agent card is available"},
+		{"unresolved", &clientWithoutCard{&a2uiTestClient{}}, "No agent card is available"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := ui.NewModel(ui.Config{Client: tt.client})
+			resized, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+			m = resized.(ui.Model)
+			m.CommandForTest("/card")
+			items := m.Items()
+			got := items[len(items)-1].Content
+			if !strings.HasPrefix(got, tt.want) {
+				t.Fatalf("got %q, want prefix %q", got, tt.want)
+			}
+			if tt.name == "connected" {
+				if !strings.Contains(m.View().Content, "Agent Card") {
+					t.Errorf("card heading not visible in view:\n%s", m.View().Content)
+				}
+				for _, field := range []string{"Name: Card test agent", "Description: Card test description", "Version: 1.2", "Streaming: true", server.URL, "Search (search)", "Find things", "Tags: lookup"} {
+					if !strings.Contains(got, field) {
+						t.Errorf("card missing %q:\n%s", field, got)
+					}
+				}
+			}
+		})
+	}
+
+	m := ui.NewModel(ui.Config{})
+	m.SetInputValueForTest("/card " + server.URL + "/.well-known/agent-card.json")
+	updated, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd == nil || updated.(ui.Model).Status() != "Resolving card..." {
+		t.Fatal("/card <url> did not start a connection")
 	}
 }
 

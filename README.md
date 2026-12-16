@@ -88,6 +88,7 @@ While in the chat interface, you can run commands:
 - `/clear`: Clear conversation history.
 - `/reset`: Reset current task and context IDs.
 - `/agent <url>`: Connect or switch to an agent endpoint.
+- `/card`: Display a formatted summary of the current agent's resolved Agent Card.
 - `/card <url>`: Resolve and connect using an Agent Card URL.
 - `/auth <token>`: Set or update bearer authorization token.
 - `/quit` or `/exit`: Exit the application.

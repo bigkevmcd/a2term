@@ -19,6 +19,8 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/google/uuid"
 	"github.com/joestump-agent/a2tea/render"
 	a2aclient "github.com/muncus/a2term/pkg/a2a"
@@ -39,7 +41,8 @@ func (m *Model) handleCommand(cmdStr string) (tea.Model, tea.Cmd) {
 		sb.WriteString("  /clear, /reset   - Clear conversation / Reset session & task\n")
 		sb.WriteString("  /clear logs      - Clear the Logs tab, keeping the conversation\n")
 		sb.WriteString("  /history [clear] - Show recent prompt history or clear it\n")
-		sb.WriteString("  /agent, /card    - Connect to agent endpoint / card URL\n")
+		sb.WriteString("  /agent <url>     - Connect to an agent endpoint\n")
+		sb.WriteString("  /card [url]      - Show the current agent card / connect via card URL\n")
 		sb.WriteString("  /auth <token>    - Set or update bearer authorization token\n\n")
 		sb.WriteString("⌨️ Keybindings:\n")
 		sb.WriteString("  [F1..F3] / [Shift+←/→] - Switch or cycle tabs\n")
@@ -142,7 +145,24 @@ func (m *Model) handleCommand(cmdStr string) (tea.Model, tea.Cmd) {
 
 	case "/card":
 		if len(parts) < 2 {
-			m.items = append(m.items, NewErrorItem(uuid.NewString(), "Usage: /card <url>"))
+			if m.client == nil {
+				m.items = append(m.items, NewErrorItem(uuid.NewString(), "No agent connected. Use /agent <url> or /card <url> to connect."))
+			} else if provider, ok := m.client.(interface{ AgentCard() *a2a.AgentCard }); !ok {
+				m.items = append(m.items, NewErrorItem(uuid.NewString(), "No agent card is available for the current connection."))
+			} else {
+				current := provider.AgentCard()
+				if current == nil {
+					m.items = append(m.items, NewErrorItem(uuid.NewString(), "No agent card is available for the current connection."))
+				} else {
+					item := NewSystemItem(uuid.NewString(), formatAgentCard(current))
+					item.Kind = KindAgentCard
+					m.items = append(m.items, item)
+					m.updateViewportContent()
+					m.chatViewport.SetYOffset(m.chatViewport.TotalLineCount() - lipgloss.Height(m.renderChatFeedItem(len(m.items)-1, item)))
+					m.syncActiveViewportMirror()
+					return *m, nil
+				}
+			}
 		} else {
 			url := parts[1]
 			m.cardURL = url
@@ -194,6 +214,71 @@ func (m *Model) handleCommand(cmdStr string) (tea.Model, tea.Cmd) {
 	m.chatViewport.GotoBottom()
 	m.syncActiveViewportMirror()
 	return *m, nil
+}
+
+func formatAgentCard(card *a2a.AgentCard) string {
+	var sb strings.Builder
+	sb.WriteString("Agent Card\n")
+	writeField := func(label, value string) {
+		if value != "" {
+			fmt.Fprintf(&sb, "%s: %s\n", label, value)
+		}
+	}
+	writeField("Name", card.Name)
+	writeField("Description", card.Description)
+	writeField("Version", card.Version)
+	if card.Provider != nil {
+		writeField("Provider", card.Provider.Org)
+		writeField("Provider URL", card.Provider.URL)
+	}
+	writeField("Documentation", card.DocumentationURL)
+	writeField("Input modes", strings.Join(card.DefaultInputModes, ", "))
+	writeField("Output modes", strings.Join(card.DefaultOutputModes, ", "))
+	fmt.Fprintf(&sb, "\nCapabilities\n  Streaming: %t\n  Push notifications: %t\n  Extended agent card: %t\n",
+		card.Capabilities.Streaming, card.Capabilities.PushNotifications, card.Capabilities.ExtendedAgentCard)
+	for _, extension := range card.Capabilities.Extensions {
+		fmt.Fprintf(&sb, "  Extension: %s", extension.URI)
+		if extension.Required {
+			sb.WriteString(" (required)")
+		}
+		sb.WriteString("\n")
+		if extension.Description != "" {
+			fmt.Fprintf(&sb, "    %s\n", extension.Description)
+		}
+	}
+	if len(card.SupportedInterfaces) > 0 {
+		sb.WriteString("\nInterfaces\n")
+		for _, iface := range card.SupportedInterfaces {
+			if iface != nil {
+				fmt.Fprintf(&sb, "  %s: %s (protocol %s)\n", iface.ProtocolBinding, iface.URL, iface.ProtocolVersion)
+				if iface.Tenant != "" {
+					fmt.Fprintf(&sb, "    Tenant: %s\n", iface.Tenant)
+				}
+			}
+		}
+	}
+	if len(card.Skills) > 0 {
+		sb.WriteString("\nSkills\n")
+		for _, skill := range card.Skills {
+			fmt.Fprintf(&sb, "  %s", skill.Name)
+			if skill.ID != "" {
+				fmt.Fprintf(&sb, " (%s)", skill.ID)
+			}
+			sb.WriteString("\n")
+			if skill.Description != "" {
+				fmt.Fprintf(&sb, "    %s\n", skill.Description)
+			}
+			for _, field := range []struct {
+				label  string
+				values []string
+			}{{"Tags", skill.Tags}, {"Input modes", skill.InputModes}, {"Output modes", skill.OutputModes}, {"Examples", skill.Examples}} {
+				if len(field.values) > 0 {
+					fmt.Fprintf(&sb, "    %s: %s\n", field.label, strings.Join(field.values, ", "))
+				}
+			}
+		}
+	}
+	return strings.TrimSuffix(sb.String(), "\n")
 }
 
 // clearLogs removes what the Logs tab shows, log entries and the data parts of replies, and leaves the

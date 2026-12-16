@@ -35,6 +35,7 @@ const (
 	KindDiagnostic
 	KindToolCall
 	KindLog
+	KindAgentCard
 )
 
 // DiagnosticInfo provides structured troubleshooting information for connection or transport errors.
@@ -156,4 +157,3 @@ func NewLogItem(id string, ts time.Time, level slog.Level, text string) FeedItem
 		Timestamp: ts,
 	}
 }
-

@@ -307,6 +307,9 @@ func (m *Model) renderChatFeedItem(idx int, item FeedItem) string {
 	case KindSystem:
 		return m.styles.SystemMessage.Render("ℹ️ "+item.Content) + "\n\n"
 
+	case KindAgentCard:
+		return m.styles.DiagnosticBox.Width(m.width-surfaceContainerPad).Render(item.Content) + "\n"
+
 	case KindDiagnostic:
 		if item.Diagnostic != nil {
 			d := item.Diagnostic
@@ -441,7 +444,7 @@ func (m *Model) updateLogsViewportContent() {
 		timestamp := m.styles.LogTimestamp.Render(item.Timestamp.Format("15:04:05"))
 
 		switch item.Kind {
-		case KindSystem:
+		case KindSystem, KindAgentCard:
 			prefix := m.styles.LogPrefix.Foreground(lipgloss.Color("#00D7AF")).Render("[SYSTEM]")
 			sb.WriteString(fmt.Sprintf("%s %s %s\n", timestamp, prefix, item.Content))
 
