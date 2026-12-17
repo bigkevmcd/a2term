@@ -16,6 +16,7 @@ package ui
 
 import (
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/google/uuid"
@@ -263,6 +264,13 @@ func (m *Model) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			val := strings.TrimSpace(m.input.Value())
 			if val == "" {
 				return *m, nil
+			}
+
+			// A message sent now would join the task which is still being answered, so it waits. Commands
+			// don't talk to the agent, and run.
+			if !strings.HasPrefix(val, "/") && (m.isLoading || m.isStreaming) {
+				m.toast = "Still waiting for the agent's reply."
+				return *m, m.clearToastAfter(3 * time.Second)
 			}
 
 			m.RecordHistory(val)
