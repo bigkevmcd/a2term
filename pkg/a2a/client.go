@@ -739,6 +739,7 @@ func (c *Client) StreamMessage(ctx context.Context, text string, onChunk func(pa
 	client := c.client
 	c.mu.Unlock()
 
+	artifacts := artifactText{}
 	for event, err := range client.SendStreamingMessage(ctx, req) {
 		if err != nil {
 			wrappedErr := wrapAuthError(err)
@@ -786,7 +787,7 @@ func (c *Client) StreamMessage(ctx context.Context, text string, onChunk func(pa
 			}
 		case *a2a.TaskArtifactUpdateEvent:
 			if ev.Artifact != nil && len(ev.Artifact.Parts) > 0 {
-				onChunk(ev.Artifact.Parts, false, nil)
+				onChunk(artifacts.add(ev.Artifact, ev.Append), false, nil)
 			}
 		case *a2a.Task:
 			isTerminal := ev.Status.State.Terminal()
@@ -821,6 +822,35 @@ func (c *Client) StreamMessage(ctx context.Context, text string, onChunk func(pa
 
 	onChunk(nil, true, nil)
 	return nil
+}
+
+// artifactText joins the text of an artifact which an agent sends in fragments. An update with Append
+// continues the artifact of that ID, and any other starts it again.
+type artifactText map[a2a.ArtifactID]string
+
+// add records update and returns its parts with the text of the artifact so far, as one text part.
+func (a artifactText) add(update *a2a.Artifact, appendToArtifact bool) []*a2a.Part {
+	var text strings.Builder
+	var others []*a2a.Part
+	for _, part := range update.Parts {
+		if part == nil {
+			continue
+		}
+		if _, isText := part.Content.(a2a.Text); isText {
+			text.WriteString(part.Text())
+		} else {
+			others = append(others, part)
+		}
+	}
+	if text.Len() == 0 {
+		return update.Parts
+	}
+	if appendToArtifact {
+		a[update.ID] += text.String()
+	} else {
+		a[update.ID] = text.String()
+	}
+	return append(others, a2a.NewTextPart(a[update.ID]))
 }
 
 func (c *Client) processResult(result a2a.SendMessageResult) (string, error) {

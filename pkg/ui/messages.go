@@ -92,9 +92,12 @@ func (m *Model) handleStreamChunk(msg agentStreamChunkMsg) (tea.Model, tea.Cmd) 
 		m.authFailed = false
 		m.status = "Connected"
 
-		// Remove temporary streaming item if present
+		// The streaming item is replaced by the final message. A stream which ends without one has
+		// already shown its answer, so that stays.
 		if m.streamItemID != "" {
-			m.removeFeedItem(m.streamItemID)
+			if len(msg.parts) > 0 || chunkText != "" {
+				m.removeFeedItem(m.streamItemID)
+			}
 			m.streamItemID = ""
 		}
 
