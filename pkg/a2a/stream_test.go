@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
@@ -28,7 +29,7 @@ import (
 )
 
 func TestStreamMessageAccumulatesAppendedArtifactText(t *testing.T) {
-	server := streamingAgent(t,
+	server, _ := streamingAgent(t,
 		taskEvent("TASK_STATE_WORKING"),
 		artifactTextEvent("Hel", false, false),
 		artifactTextEvent("lo", true, false),
@@ -46,7 +47,7 @@ func TestStreamMessageAccumulatesAppendedArtifactText(t *testing.T) {
 }
 
 func TestStreamMessageStartsAgainWhenAnArtifactIsNotAppended(t *testing.T) {
-	server := streamingAgent(t,
+	server, _ := streamingAgent(t,
 		artifactTextEvent("first", false, false),
 		artifactTextEvent("second", false, false),
 		statusEvent("TASK_STATE_COMPLETED"),
@@ -58,6 +59,48 @@ func TestStreamMessageStartsAgainWhenAnArtifactIsNotAppended(t *testing.T) {
 	want := []chunk{{Text: "first"}, {Text: "second"}, {Final: true}}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("chunks mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestStreamMessageStartsANewTaskAfterTheLastOneCompleted(t *testing.T) {
+	server, messages := streamingAgent(t,
+		taskEvent("TASK_STATE_WORKING"),
+		artifactTextEvent("done", false, true),
+		statusEvent("TASK_STATE_COMPLETED"),
+	)
+	client := connectedClient(t, server.URL)
+
+	streamedChunks(t, client)
+	streamedChunks(t, client)
+
+	sent := messages()
+	if len(sent) != 2 {
+		t.Fatalf("expected two requests, got %d", len(sent))
+	}
+	if id, ok := sent[1]["taskId"]; ok {
+		t.Errorf("the second message continued the completed task %v", id)
+	}
+	if sent[1]["contextId"] != "ctx-1" {
+		t.Errorf("expected the second message to stay in context ctx-1, got %v", sent[1]["contextId"])
+	}
+}
+
+func TestStreamMessageContinuesATaskWhichIsWaitingForInput(t *testing.T) {
+	server, messages := streamingAgent(t,
+		taskEvent("TASK_STATE_WORKING"),
+		statusEvent("TASK_STATE_INPUT_REQUIRED"),
+	)
+	client := connectedClient(t, server.URL)
+
+	streamedChunks(t, client)
+	streamedChunks(t, client)
+
+	sent := messages()
+	if len(sent) != 2 {
+		t.Fatalf("expected two requests, got %d", len(sent))
+	}
+	if sent[1]["taskId"] != "task-1" {
+		t.Errorf("expected the reply to answer task-1, got %v", sent[1]["taskId"])
 	}
 }
 
@@ -106,9 +149,12 @@ func artifactTextEvent(text string, appendToArtifact, last bool) map[string]any 
 	}}
 }
 
-// streamingAgent serves a streaming JSON-RPC agent which answers any request with the given events.
-func streamingAgent(t *testing.T, events ...map[string]any) *httptest.Server {
+// streamingAgent serves a streaming JSON-RPC agent which answers any request with the given events. It
+// returns the message of each request it has received, in order.
+func streamingAgent(t *testing.T, events ...map[string]any) (*httptest.Server, func() []map[string]any) {
 	t.Helper()
+	var mu sync.Mutex
+	var messages []map[string]any
 	var serverURL string
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/agent-card.json", func(w http.ResponseWriter, _ *http.Request) {
@@ -122,9 +168,15 @@ func streamingAgent(t *testing.T, events ...map[string]any) *httptest.Server {
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			ID any `json:"id"`
+			ID     any `json:"id"`
+			Params struct {
+				Message map[string]any `json:"message"`
+			} `json:"params"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
+		mu.Lock()
+		messages = append(messages, req.Params.Message)
+		mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream")
 		for _, event := range events {
 			data, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": event})
@@ -135,5 +187,9 @@ func streamingAgent(t *testing.T, events ...map[string]any) *httptest.Server {
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	serverURL = server.URL
-	return server
+	return server, func() []map[string]any {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]map[string]any(nil), messages...)
+	}
 }
