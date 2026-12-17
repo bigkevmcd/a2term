@@ -857,6 +857,7 @@ type artifactText map[a2a.ArtifactID]string
 // add records update and returns its parts with the text of the artifact so far, as one text part.
 func (a artifactText) add(update *a2a.Artifact, appendToArtifact bool) []*a2a.Part {
 	var text strings.Builder
+	var mediaType string
 	var others []*a2a.Part
 	for _, part := range update.Parts {
 		if part == nil {
@@ -864,6 +865,9 @@ func (a artifactText) add(update *a2a.Artifact, appendToArtifact bool) []*a2a.Pa
 		}
 		if _, isText := part.Content.(a2a.Text); isText {
 			text.WriteString(part.Text())
+			if mediaType == "" {
+				mediaType = part.MediaType
+			}
 		} else {
 			others = append(others, part)
 		}
@@ -876,7 +880,9 @@ func (a artifactText) add(update *a2a.Artifact, appendToArtifact bool) []*a2a.Pa
 	} else {
 		a[update.ID] = text.String()
 	}
-	return append(others, a2a.NewTextPart(a[update.ID]))
+	joined := a2a.NewTextPart(a[update.ID])
+	joined.MediaType = mediaType
+	return append(others, joined)
 }
 
 func (c *Client) processResult(result a2a.SendMessageResult) (string, error) {

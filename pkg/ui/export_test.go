@@ -238,3 +238,8 @@ func (m *Model) SetTokensForTest(tokens oauth2.TokenSource) {
 func (m Model) StatusForTest() string {
 	return m.status
 }
+
+// IsMarkdownForTest exposes isMarkdown.
+func IsMarkdownForTest(mediaType string) bool {
+	return isMarkdown(mediaType)
+}

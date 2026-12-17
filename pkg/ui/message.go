@@ -58,8 +58,10 @@ type FeedItem struct {
 	Messages   []tmca2ui.ServerMessage
 	SurfaceID  string
 	Diagnostic *DiagnosticInfo
-	Timestamp  time.Time
-	LogLevel   slog.Level
+	// MediaType is what the agent said its text is, for example text/markdown. It may be empty.
+	MediaType string
+	Timestamp time.Time
+	LogLevel  slog.Level
 }
 
 // NewUserItem creates a feed item for user input.
@@ -80,6 +82,13 @@ func NewAgentTextItem(id, text string) FeedItem {
 		Content:   text,
 		Timestamp: time.Now(),
 	}
+}
+
+// NewAgentTextItemOfType creates a feed item for agent text output which the agent gave a media type.
+func NewAgentTextItemOfType(id, text, mediaType string) FeedItem {
+	item := NewAgentTextItem(id, text)
+	item.MediaType = mediaType
+	return item
 }
 
 // NewAgentSurfaceItem creates a feed item for an interactive A2UI surface.

@@ -92,6 +92,8 @@ type Model struct {
 	authFailed  bool
 	isLoading   bool
 	isStreaming bool
+	// markdown renders and remembers the agent's Markdown. It is shared by the copies of the model.
+	markdown *markdownRenderer
 	// replyCancelled is set when the user gave up on a reply, whose late chunks are then dropped.
 	replyCancelled bool
 	// cancelFollow stops what follows the last message: its stream, or the following of its task.
@@ -195,6 +197,7 @@ func NewModel(cfg Config) Model {
 		agentURL:            cfg.AgentURL,
 		cardURL:             cfg.CardURL,
 		authToken:           cfg.AuthToken,
+		markdown:            newMarkdownRenderer(),
 		oauthClientID:       cfg.OAuthClientID,
 		oauthClientSecret:   cfg.OAuthClientSecret,
 		oauthListenAddr:     cfg.OAuthListenAddr,

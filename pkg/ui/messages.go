@@ -57,6 +57,7 @@ func (m *Model) handleStreamChunk(msg agentStreamChunkMsg) (tea.Model, tea.Cmd) 
 	m.status = "Streaming..."
 
 	chunkText := msg.chunk
+	mediaType := textMediaType(msg.parts)
 	if chunkText == "" && len(msg.parts) > 0 {
 		var texts []string
 		for _, p := range msg.parts {
@@ -107,16 +108,16 @@ func (m *Model) handleStreamChunk(msg agentStreamChunkMsg) (tea.Model, tea.Cmd) 
 		if len(msg.parts) > 0 {
 			m.appendAgentResponseParts(msg.parts)
 		} else if chunkText != "" {
-			m.items = append(m.items, NewAgentTextItem(uuid.NewString(), chunkText))
+			m.items = append(m.items, NewAgentTextItemOfType(uuid.NewString(), chunkText, mediaType))
 		}
 	} else {
 		// Update ongoing streaming text item
 		if chunkText != "" {
 			if m.streamItemID == "" {
 				m.streamItemID = uuid.NewString()
-				m.items = append(m.items, NewAgentTextItem(m.streamItemID, chunkText))
+				m.items = append(m.items, NewAgentTextItemOfType(m.streamItemID, chunkText, mediaType))
 			} else {
-				m.updateFeedItemContent(m.streamItemID, chunkText)
+				m.updateFeedItemContent(m.streamItemID, chunkText, mediaType)
 			}
 		}
 	}
@@ -237,7 +238,7 @@ func (m *Model) appendAgentResponseParts(parts []*a2a.Part) {
 			m.processServerMessages(msgs)
 		}
 		if prose != "" {
-			m.items = append(m.items, NewAgentTextItem(uuid.NewString(), prose))
+			m.items = append(m.items, NewAgentTextItemOfType(uuid.NewString(), prose, part.MediaType))
 		}
 	}
 }
@@ -364,10 +365,11 @@ func (m *Model) removeFeedItem(id string) {
 	}
 }
 
-func (m *Model) updateFeedItemContent(id string, content string) {
+func (m *Model) updateFeedItemContent(id, content, mediaType string) {
 	for i, it := range m.items {
 		if it.ID == id {
 			m.items[i].Content = content
+			m.items[i].MediaType = mediaType
 			return
 		}
 	}

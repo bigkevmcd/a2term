@@ -280,6 +280,14 @@ func (m *Model) updateChatViewportContent() {
 	m.chatViewport.SetContent(sb.String())
 }
 
+// agentMessagePadH is what an agent message box takes from the terminal width: the 4 columns it is
+// narrower than the terminal by, its 2 border columns and its 4 columns of padding. Rendering any wider
+// makes the box wrap the text again, which breaks tables.
+const agentMessagePadH = 10
+
+// minMarkdownWidth stops a narrow terminal from wrapping Markdown into a column of single words.
+const minMarkdownWidth = 20
+
 func (m *Model) renderChatFeedItem(idx int, item FeedItem) string {
 	switch item.Kind {
 	case KindUser:
@@ -290,7 +298,12 @@ func (m *Model) renderChatFeedItem(idx int, item FeedItem) string {
 
 	case KindAgentText:
 		role := m.styles.AgentRole.Render(fmt.Sprintf("🤖 Agent (%s)", item.Timestamp.Format("15:04")))
-		text := m.styles.AgentText.Render(item.Content)
+		var text string
+		if isMarkdown(item.MediaType) {
+			text = m.markdown.render(item.Content, max(m.width-agentMessagePadH, minMarkdownWidth))
+		} else {
+			text = m.styles.AgentText.Render(item.Content)
+		}
 		msg := fmt.Sprintf("%s\n%s", role, text)
 		return m.styles.AgentMessageBox.Width(m.width-4).Render(msg) + "\n"
 

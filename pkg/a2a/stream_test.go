@@ -153,6 +153,29 @@ func TestCancelTaskAsksTheAgentToCancelIt(t *testing.T) {
 	}
 }
 
+func TestStreamMessageKeepsTheMediaTypeOfArtifactText(t *testing.T) {
+	event := artifactTextEvent("# Title", false, false)
+	event["artifactUpdate"].(map[string]any)["artifact"].(map[string]any)["parts"] = []map[string]any{
+		{"text": "# Title", "mediaType": "text/markdown"},
+	}
+	server, _ := streamingAgent(t, event, statusEvent("TASK_STATE_COMPLETED"))
+	client := connectedClient(t, server.URL)
+
+	var got []string
+	err := client.StreamMessage(t.Context(), "hi", func(parts []*a2a.Part, _ bool, _ error) {
+		for _, part := range parts {
+			got = append(got, part.MediaType)
+		}
+	})
+	if err != nil {
+		t.Fatalf("StreamMessage failed: %v", err)
+	}
+
+	if diff := cmp.Diff([]string{"text/markdown"}, got); diff != "" {
+		t.Errorf("media types mismatch (-want +got):\n%s", diff)
+	}
+}
+
 type chunk struct {
 	Text  string
 	Final bool
