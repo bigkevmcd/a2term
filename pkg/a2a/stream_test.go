@@ -104,6 +104,25 @@ func TestStreamMessageContinuesATaskWhichIsWaitingForInput(t *testing.T) {
 	}
 }
 
+func TestStreamMessageDoesNotContinueATaskWhoseStreamEndedWhileWorking(t *testing.T) {
+	server, messages := streamingAgent(t,
+		taskEvent("TASK_STATE_WORKING"),
+		artifactTextEvent("part of an answer", false, false),
+	)
+	client := connectedClient(t, server.URL)
+
+	streamedChunks(t, client)
+	streamedChunks(t, client)
+
+	sent := messages()
+	if len(sent) != 2 {
+		t.Fatalf("expected two requests, got %d", len(sent))
+	}
+	if id, ok := sent[1]["taskId"]; ok {
+		t.Errorf("the second message joined task %v, whose stream had ended", id)
+	}
+}
+
 type chunk struct {
 	Text  string
 	Final bool

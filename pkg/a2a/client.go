@@ -740,6 +740,16 @@ func (c *Client) StreamMessage(ctx context.Context, text string, onChunk func(pa
 	c.mu.Unlock()
 
 	artifacts := artifactText{}
+	var last a2a.TaskState
+	// Only a task waiting for the user can be continued. One whose stream ended while it was working
+	// is no task to send a message to.
+	defer func() {
+		if last != "" && last != a2a.TaskStateInputRequired && last != a2a.TaskStateAuthRequired {
+			c.mu.Lock()
+			c.taskID = ""
+			c.mu.Unlock()
+		}
+	}()
 	for event, err := range client.SendStreamingMessage(ctx, req) {
 		if err != nil {
 			wrappedErr := wrapAuthError(err)
@@ -771,6 +781,7 @@ func (c *Client) StreamMessage(ctx context.Context, text string, onChunk func(pa
 				onChunk(ev.Parts, false, nil)
 			}
 		case *a2a.TaskStatusUpdateEvent:
+			last = ev.Status.State
 			isFinal := ev.Status.State.Terminal()
 			if isFinal {
 				c.mu.Lock()
@@ -790,6 +801,7 @@ func (c *Client) StreamMessage(ctx context.Context, text string, onChunk func(pa
 				onChunk(artifacts.add(ev.Artifact, ev.Append), false, nil)
 			}
 		case *a2a.Task:
+			last = ev.Status.State
 			isTerminal := ev.Status.State.Terminal()
 			if isTerminal {
 				c.mu.Lock()
