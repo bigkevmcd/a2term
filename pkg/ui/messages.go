@@ -50,6 +50,9 @@ func (m *Model) handleAgentResponse(msg agentResponseMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) handleStreamChunk(msg agentStreamChunkMsg) (tea.Model, tea.Cmd) {
+	if m.replyCancelled {
+		return *m, msg.next
+	}
 	m.isStreaming = true
 	m.status = "Streaming..."
 

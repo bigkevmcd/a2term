@@ -73,6 +73,9 @@ type (
 		err    error
 	}
 
+	// cancelDoneMsg reports whether the agent cancelled a task.
+	cancelDoneMsg struct{ err error }
+
 	toastClearMsg struct{}
 )
 
@@ -229,6 +232,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case loginDoneMsg:
 		return (&m).handleLoginDone(msg)
+
+	case cancelDoneMsg:
+		return (&m).handleCancelDone(msg)
 
 	case tuilog.LogMsg:
 		content := msg.Message

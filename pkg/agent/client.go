@@ -61,6 +61,12 @@ type Streamer interface {
 	SupportsStreaming() bool
 }
 
+// Canceller is implemented by clients which can ask the agent to stop work on a task.
+type Canceller interface {
+	// CancelTask asks the agent to stop working on the task.
+	CancelTask(ctx context.Context, taskID string) error
+}
+
 // Follower is implemented by clients which can follow a task past the reply which began it, for an agent
 // which doesn't stream.
 type Follower interface {

@@ -566,6 +566,20 @@ func (c *Client) SendMessage(ctx context.Context, text string) ([]*a2a.Part, err
 	return p, err
 }
 
+// CancelTask asks the agent to stop working on a task.
+func (c *Client) CancelTask(ctx context.Context, taskID string) error {
+	c.mu.RLock()
+	client := c.client
+	c.mu.RUnlock()
+	if client == nil {
+		return errors.New("client not connected")
+	}
+	if _, err := client.CancelTask(ctx, &a2a.CancelTaskRequest{ID: a2a.TaskID(taskID)}); err != nil {
+		return wrapAuthError(err)
+	}
+	return nil
+}
+
 // SendActionEvent sends an interaction event (such as a button click or form submission) back to the agent.
 func (c *Client) SendActionEvent(ctx context.Context, actionName string, sourceID string, contextValues map[string]any) ([]*a2a.Part, error) {
 	return c.SendA2UIAction(ctx, actionName, "", sourceID, contextValues, nil)

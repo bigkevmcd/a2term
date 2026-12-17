@@ -109,6 +109,7 @@ func (m *Model) sendMessageCmd(text string) tea.Cmd {
 
 	// What follows a message outlives it, until another message is sent.
 	m.stopFollowing()
+	m.replyCancelled = false
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancelFollow = cancel
 

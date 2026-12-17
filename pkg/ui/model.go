@@ -92,6 +92,8 @@ type Model struct {
 	authFailed  bool
 	isLoading   bool
 	isStreaming bool
+	// replyCancelled is set when the user gave up on a reply, whose late chunks are then dropped.
+	replyCancelled bool
 	// cancelFollow stops what follows the last message: its stream, or the following of its task.
 	cancelFollow  context.CancelFunc
 	streamingText string

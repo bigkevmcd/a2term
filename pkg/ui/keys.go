@@ -217,6 +217,9 @@ func (m *Model) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				m.historyDraft = ""
 				return *m, nil
 			}
+			if m.isLoading || m.isStreaming {
+				return *m, m.cancelReply()
+			}
 		}
 
 		switch keyStr {

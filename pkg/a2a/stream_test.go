@@ -123,6 +123,36 @@ func TestStreamMessageDoesNotContinueATaskWhoseStreamEndedWhileWorking(t *testin
 	}
 }
 
+func TestCancelTaskAsksTheAgentToCancelIt(t *testing.T) {
+	var mu sync.Mutex
+	var requests []map[string]any
+	server := jsonRPCAgent(t, func(req map[string]any) any {
+		mu.Lock()
+		defer mu.Unlock()
+		requests = append(requests, req)
+		return map[string]any{"task": map[string]any{
+			"id": "task-1", "contextId": "ctx-1", "status": map[string]any{"state": "TASK_STATE_CANCELED"},
+		}}
+	})
+	client := connectedClient(t, server.URL)
+
+	if err := client.CancelTask(t.Context(), "task-1"); err != nil {
+		t.Fatalf("CancelTask failed: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(requests) != 1 {
+		t.Fatalf("expected one request, got %d", len(requests))
+	}
+	if requests[0]["method"] != "CancelTask" {
+		t.Errorf("expected a CancelTask request, got %v", requests[0]["method"])
+	}
+	if id := requests[0]["params"].(map[string]any)["id"]; id != "task-1" {
+		t.Errorf("expected task-1 to be cancelled, got %v", id)
+	}
+}
+
 type chunk struct {
 	Text  string
 	Final bool
@@ -211,4 +241,29 @@ func streamingAgent(t *testing.T, events ...map[string]any) (*httptest.Server, f
 		defer mu.Unlock()
 		return append([]map[string]any(nil), messages...)
 	}
+}
+
+// jsonRPCAgent serves a JSON-RPC agent which answers each request with what respond returns as its result.
+func jsonRPCAgent(t *testing.T, respond func(request map[string]any) any) *httptest.Server {
+	t.Helper()
+	var serverURL string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/.well-known/agent-card.json", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(a2a.AgentCard{
+			Name: "JSON-RPC Agent",
+			SupportedInterfaces: []*a2a.AgentInterface{{
+				URL: serverURL, ProtocolBinding: a2a.TransportProtocolJSONRPC, ProtocolVersion: a2a.Version,
+			}},
+		})
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req["id"], "result": respond(req)})
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	serverURL = server.URL
+	return server
 }
