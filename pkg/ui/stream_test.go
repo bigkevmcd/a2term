@@ -24,7 +24,7 @@ func TestAStreamWhichEndsWithoutAMessageKeepsWhatItStreamed(t *testing.T) {
 	}
 }
 
-func TestAMessageTypedWhileAReplyIsInProgressWaitsForTheReply(t *testing.T) {
+func TestAMessageTypedWhileAReplyIsInProgressIsQueued(t *testing.T) {
 	m := ui.NewModel(ui.Config{Client: &a2uiTestClient{}})
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
 	updated, _ = submit(updated, "first question")
@@ -32,11 +32,11 @@ func TestAMessageTypedWhileAReplyIsInProgressWaitsForTheReply(t *testing.T) {
 	updated, _ = submit(updated, "second question")
 
 	model := updated.(ui.Model)
-	if got := model.InputValue(); got != "second question" {
-		t.Errorf("expected the second message to stay in the input, got %q", got)
+	if got := model.InputValue(); got != "" {
+		t.Errorf("expected the queued message to leave the input, got %q", got)
 	}
-	if content := model.ChatViewportContentForTest(); strings.Contains(content, "second question") {
-		t.Errorf("expected the second message not to be posted yet, got:\n%s", content)
+	if content := model.ChatViewportContentForTest(); !strings.Contains(content, "Queued") || !strings.Contains(content, "/sendnow") {
+		t.Errorf("expected the chat to say the message is queued and how to send it now, got:\n%s", content)
 	}
 }
 

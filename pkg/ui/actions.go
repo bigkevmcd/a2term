@@ -109,7 +109,7 @@ func (m *Model) sendMessageCmd(text string) tea.Cmd {
 
 	// What follows a message outlives it, until another message is sent.
 	m.stopFollowing()
-	m.replyCancelled = false
+	reply := m.replyGen
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancelFollow = cancel
 
@@ -117,7 +117,7 @@ func (m *Model) sendMessageCmd(text string) tea.Cmd {
 		return listen(func(emit func(tea.Msg)) {
 			err := client.StreamMessage(ctx, text, func(parts []*a2a.Part, isFinal bool, err error) {
 				if err == nil {
-					emit(agentStreamChunkMsg{parts: parts, isFinal: isFinal})
+					emit(agentStreamChunkMsg{parts: parts, isFinal: isFinal, reply: reply})
 				}
 			})
 			if err != nil && ctx.Err() == nil {
@@ -136,6 +136,9 @@ func (m *Model) sendMessageCmd(text string) tea.Cmd {
 
 		parts, err := client.SendMessage(sendCtx, text)
 		if err != nil {
+			if ctx.Err() != nil {
+				return nil // The user gave up on this reply.
+			}
 			return agentErrorMsg{err: err, target: target, phase: "SendMessage Execution"}
 		}
 		return agentResponseMsg{parts: parts}
@@ -154,10 +157,11 @@ func (m *Model) followCmd() tea.Cmd {
 		target = m.cardURL
 	}
 	ctx := m.followContext()
+	reply := m.replyGen
 	return listen(func(emit func(tea.Msg)) {
 		err := follower.Follow(ctx, func(parts []*a2a.Part, isFinal bool, err error) {
 			if err == nil {
-				emit(agentStreamChunkMsg{parts: parts, isFinal: isFinal})
+				emit(agentStreamChunkMsg{parts: parts, isFinal: isFinal, reply: reply})
 			}
 		})
 		if err != nil && ctx.Err() == nil {

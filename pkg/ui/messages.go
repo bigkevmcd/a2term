@@ -39,6 +39,12 @@ func (m *Model) handleAgentResponse(msg agentResponseMsg) (tea.Model, tea.Cmd) {
 
 	m.appendAgentResponseParts(msg.parts)
 
+	// What was queued is sent now. That ends the following of the task which this reply left open.
+	next := m.flushQueue()
+	if next == nil {
+		next = m.followCmd()
+	}
+
 	wasAtBottom := m.chatViewport.AtBottom()
 	m.updateViewportContent()
 	if wasAtBottom {
@@ -46,12 +52,12 @@ func (m *Model) handleAgentResponse(msg agentResponseMsg) (tea.Model, tea.Cmd) {
 	}
 	m.logsViewport.GotoBottom()
 	m.syncActiveViewportMirror()
-	return *m, m.followCmd()
+	return *m, next
 }
 
 func (m *Model) handleStreamChunk(msg agentStreamChunkMsg) (tea.Model, tea.Cmd) {
-	if m.replyCancelled {
-		return *m, msg.next
+	if msg.reply != m.replyGen {
+		return *m, msg.next // From a reply the user gave up on.
 	}
 	m.isStreaming = true
 	m.status = "Streaming..."
@@ -90,6 +96,7 @@ func (m *Model) handleStreamChunk(msg agentStreamChunkMsg) (tea.Model, tea.Cmd) 
 		chunkText = prose
 	}
 
+	var flush tea.Cmd
 	if msg.isFinal {
 		m.isLoading = false
 		m.isStreaming = false
@@ -110,6 +117,9 @@ func (m *Model) handleStreamChunk(msg agentStreamChunkMsg) (tea.Model, tea.Cmd) 
 		} else if chunkText != "" {
 			m.items = append(m.items, NewAgentTextItemOfType(uuid.NewString(), chunkText, mediaType))
 		}
+
+		// What was queued during the reply is sent now that it has ended.
+		flush = m.flushQueue()
 	} else {
 		// Update ongoing streaming text item
 		if chunkText != "" {
@@ -129,7 +139,7 @@ func (m *Model) handleStreamChunk(msg agentStreamChunkMsg) (tea.Model, tea.Cmd) 
 	}
 	m.logsViewport.GotoBottom()
 	m.syncActiveViewportMirror()
-	return *m, msg.next
+	return *m, tea.Batch(msg.next, flush)
 }
 
 func (m *Model) handleAgentError(msg agentErrorMsg) (tea.Model, tea.Cmd) {

@@ -44,6 +44,8 @@ type (
 		chunk   string
 		parts   []*a2a.Part
 		isFinal bool
+		// reply is the number of the reply this chunk belongs to.
+		reply int
 		// next waits for the chunk which follows this one, when there is one.
 		next tea.Cmd
 	}
@@ -74,7 +76,11 @@ type (
 	}
 
 	// cancelDoneMsg reports whether the agent cancelled a task.
-	cancelDoneMsg struct{ err error }
+	cancelDoneMsg struct {
+		err error
+		// send, when set, is what to send now that the task is cancelled.
+		send *string
+	}
 
 	toastClearMsg struct{}
 )

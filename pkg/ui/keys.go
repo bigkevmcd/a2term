@@ -16,10 +16,8 @@ package ui
 
 import (
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/google/uuid"
 	"github.com/joestump-agent/a2tea/render"
 )
 
@@ -218,7 +216,7 @@ func (m *Model) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				return *m, nil
 			}
 			if m.isLoading || m.isStreaming {
-				return *m, m.cancelReply()
+				return *m, m.cancelReply(nil)
 			}
 		}
 
@@ -269,13 +267,6 @@ func (m *Model) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				return *m, nil
 			}
 
-			// A message sent now would join the task which is still being answered, so it waits. Commands
-			// don't talk to the agent, and run.
-			if !strings.HasPrefix(val, "/") && (m.isLoading || m.isStreaming) {
-				m.toast = "Still waiting for the agent's reply."
-				return *m, m.clearToastAfter(3 * time.Second)
-			}
-
 			m.RecordHistory(val)
 			m.input.SetValue("")
 
@@ -284,38 +275,15 @@ func (m *Model) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				return m.handleCommand(val)
 			}
 
-			// Add user message
-			m.items = append(m.items, NewUserItem(uuid.NewString(), val))
-			m.updateViewportContent()
-			m.chatViewport.GotoBottom()
-			m.syncActiveViewportMirror()
-
-			if m.client == nil {
-				diag := DiagnosticInfo{
-					Title:     "No Agent Connected",
-					TargetURL: m.agentURL,
-					Phase:     "Pre-flight Check",
-					ErrorMsg:  "Cannot send message because no A2A agent client is connected.",
-					Tips: []string{
-						"Use '/agent <url>' to connect to an agent endpoint (e.g. /agent http://localhost:9001).",
-						"Use '/card <url>' to connect via Agent Card JSON URL.",
-						"Use '/help' for more information.",
-					},
-				}
-				m.items = append(m.items, NewDiagnosticItem(uuid.NewString(), diag))
-				m.updateViewportContent()
-				m.chatViewport.GotoBottom()
-				m.logsViewport.GotoBottom()
-				m.syncActiveViewportMirror()
+			// A message sent now would join the task which is still being answered, so it waits its turn.
+			if m.isLoading || m.isStreaming {
+				m.queueMessage(val)
 				return *m, nil
 			}
 
-			m.isLoading = true
-			m.status = "Thinking..."
-
-			cmds = append(cmds, m.sendMessageCmd(val))
-			cmds = append(cmds, m.spinner.Tick)
-			return *m, tea.Batch(cmds...)
+			// Whatever is still queued, after a reply which failed, goes with it.
+			text, _ := m.takeQueue(val)
+			return *m, m.postMessage(text)
 
 		case "home":
 			if m.input.Value() == "" {

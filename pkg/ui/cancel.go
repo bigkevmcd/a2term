@@ -11,7 +11,10 @@ import (
 )
 
 // cancelReply stops waiting for the agent's reply and asks the agent to stop work on its task.
-func (m *Model) cancelReply() tea.Cmd {
+//
+// If then is set, it is sent once the agent has cancelled the task, so that the two are not at work on the
+// conversation together. When there is no task to cancel it is sent at once.
+func (m *Model) cancelReply(then *string) tea.Cmd {
 	var taskID string
 	canceller, canCancel := m.client.(agent.Canceller)
 	if m.client != nil {
@@ -20,7 +23,7 @@ func (m *Model) cancelReply() tea.Cmd {
 	}
 
 	m.stopFollowing()
-	m.replyCancelled = true
+	m.replyGen++
 	m.isLoading = false
 	m.isStreaming = false
 	m.streamItemID = ""
@@ -31,12 +34,15 @@ func (m *Model) cancelReply() tea.Cmd {
 	m.syncActiveViewportMirror()
 
 	if !canCancel || taskID == "" {
+		if then != nil {
+			return m.postMessage(*then)
+		}
 		return nil
 	}
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		return cancelDoneMsg{err: canceller.CancelTask(ctx, taskID)}
+		return cancelDoneMsg{err: canceller.CancelTask(ctx, taskID), send: then}
 	}
 }
 
@@ -46,6 +52,9 @@ func (m *Model) handleCancelDone(msg cancelDoneMsg) (tea.Model, tea.Cmd) {
 		m.updateViewportContent()
 		m.chatViewport.GotoBottom()
 		m.syncActiveViewportMirror()
+	}
+	if msg.send != nil {
+		return *m, m.postMessage(*msg.send)
 	}
 	return *m, nil
 }

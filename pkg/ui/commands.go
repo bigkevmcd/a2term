@@ -44,7 +44,8 @@ func (m *Model) handleCommand(cmdStr string) (tea.Model, tea.Cmd) {
 		sb.WriteString("  /agent <url>     - Connect to an agent endpoint\n")
 		sb.WriteString("  /card [url]      - Show the current agent card / connect via card URL\n")
 		sb.WriteString("  /auth <token>    - Set or update bearer authorization token\n")
-		sb.WriteString("  /login           - Sign in with OAuth, as the agent card describes\n\n")
+		sb.WriteString("  /login           - Sign in with OAuth, as the agent card describes\n")
+		sb.WriteString("  /sendnow [text]  - Cancel the reply in progress and send what is queued, and text\n\n")
 		sb.WriteString("⌨️ Keybindings:\n")
 		sb.WriteString("  [F1..F3] / [Shift+←/→] - Switch or cycle tabs\n")
 		sb.WriteString("  [Tab] / [Shift+Tab]    - Cycle tabs, or controls on a focused surface\n")
@@ -110,6 +111,7 @@ func (m *Model) handleCommand(cmdStr string) (tea.Model, tea.Cmd) {
 			return *m, nil
 		}
 		m.items = make([]FeedItem, 0)
+		m.queue = nil
 		m.focusedSurfaceIndex = -1
 		m.focusMode = FocusInput
 		m.surfaceFeedMap = make(map[string]string)
@@ -122,6 +124,7 @@ func (m *Model) handleCommand(cmdStr string) (tea.Model, tea.Cmd) {
 		return *m, nil
 
 	case "/reset":
+		m.queue = nil
 		m.surfaceFeedMap = make(map[string]string)
 		m.surfaceManager = a2ui.NewSurfaceManager()
 		m.dispatcher = a2ui.NewDispatcher(m.surfaceManager, render.WithStyles(a2ui.DefaultTerminalStyles()))
@@ -137,6 +140,7 @@ func (m *Model) handleCommand(cmdStr string) (tea.Model, tea.Cmd) {
 			m.items = append(m.items, NewErrorItem(uuid.NewString(), "Usage: /agent <url>"))
 		} else {
 			url := parts[1]
+			m.queue = nil
 			m.agentURL = url
 			m.cardURL = ""
 			m.isLoading = true
@@ -167,6 +171,7 @@ func (m *Model) handleCommand(cmdStr string) (tea.Model, tea.Cmd) {
 			}
 		} else {
 			url := parts[1]
+			m.queue = nil
 			m.cardURL = url
 			m.agentURL = ""
 			m.isLoading = true
@@ -207,6 +212,9 @@ func (m *Model) handleCommand(cmdStr string) (tea.Model, tea.Cmd) {
 
 	case "/login":
 		return *m, m.startLogin()
+
+	case "/sendnow":
+		return *m, m.sendNow(strings.TrimSpace(strings.TrimPrefix(cmdStr, "/sendnow")))
 
 	case "/quit", "/exit":
 		return *m, tea.Quit

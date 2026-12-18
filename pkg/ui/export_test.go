@@ -243,3 +243,13 @@ func (m Model) StatusForTest() string {
 func IsMarkdownForTest(mediaType string) bool {
 	return isMarkdown(mediaType)
 }
+
+// ReplyForTest returns the number of the reply the model is waiting for.
+func (m Model) ReplyForTest() int {
+	return m.replyGen
+}
+
+// NewAgentStreamChunkMsgOfReplyForTest creates a stream chunk of the numbered reply for tests.
+func NewAgentStreamChunkMsgOfReplyForTest(chunk string, isFinal bool, reply int) tea.Msg {
+	return agentStreamChunkMsg{chunk: chunk, isFinal: isFinal, reply: reply}
+}

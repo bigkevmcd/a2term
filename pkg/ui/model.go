@@ -94,8 +94,11 @@ type Model struct {
 	isStreaming bool
 	// markdown renders and remembers the agent's Markdown. It is shared by the copies of the model.
 	markdown *markdownRenderer
-	// replyCancelled is set when the user gave up on a reply, whose late chunks are then dropped.
-	replyCancelled bool
+	// replyGen numbers the replies the user waits for. Giving up on one makes it a new number, so that what
+	// the old reply still delivers is dropped.
+	replyGen int
+	// queue holds what the user wrote while a reply was in progress, to be sent when it ends or by /sendnow.
+	queue []string
 	// cancelFollow stops what follows the last message: its stream, or the following of its task.
 	cancelFollow  context.CancelFunc
 	streamingText string
