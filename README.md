@@ -20,6 +20,8 @@
 - **Modern Terminal UI**: Built with Bubble Tea v2, Bubbles v2, and Lipgloss v2.
 - **Structured Results**: A data part's top-level `result` value appears in the
   chat; the complete structured data remains available in the Logs tab.
+- **JSON Responses**: Parts marked `application/json` are displayed as indented
+  JSON in chat; incomplete or invalid JSON is shown as received.
 
 ## Installation & Build
 

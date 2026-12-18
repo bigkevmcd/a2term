@@ -301,6 +301,8 @@ func (m *Model) renderChatFeedItem(idx int, item FeedItem) string {
 		var text string
 		if isMarkdown(item.MediaType) {
 			text = m.markdown.render(item.Content, max(m.width-agentMessagePadH, minMarkdownWidth))
+		} else if isMediaType(item.MediaType, "application/json") {
+			text = m.styles.AgentText.Render(formatJSON(item.Content))
 		} else {
 			text = m.styles.AgentText.Render(item.Content)
 		}

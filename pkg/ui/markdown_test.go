@@ -66,6 +66,70 @@ func TestAPlainMediaTypeKeepsMarkdownLookingTextAsItIs(t *testing.T) {
 	}
 }
 
+func TestJSONResponsesAreIndented(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		part *a2a.Part
+		want string
+	}{
+		{"text with parameters", jsonPart(a2a.NewTextPart(`{"b":12345678901234567890,"a":[true,null]}`), "Application/JSON; charset=utf-8"), "\"b\": 12345678901234567890,\n"},
+		{"raw", jsonPart(a2a.NewRawPart([]byte(`{"nested":{"ok":true}}`)), "application/json"), "\"nested\": {\n"},
+		{"data", jsonPart(a2a.NewDataPart(map[string]any{"answer": 42}), "application/json"), "\"answer\": 42"},
+		{"invalid", jsonPart(a2a.NewTextPart(`{"unfinished":`), "application/json"), `{"unfinished":`},
+		{"plain", jsonPart(a2a.NewTextPart(`{"answer":42}`), "text/plain"), `{"answer":42}`},
+		{"a2ui-shaped JSON", jsonPart(a2a.NewTextPart(`{"deleteSurface":{"surfaceId":"example"}}`), "application/json"), `"deleteSurface": {`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := ui.NewModel(ui.Config{})
+			updated, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+			updated, _ = updated.Update(ui.NewAgentResponsePartsMsgForTest([]*a2a.Part{tc.part}))
+			content := ansi.Strip(updated.(ui.Model).ChatViewportContentForTest())
+			// Message borders and padding appear after each displayed line.
+			if !strings.Contains(content, strings.TrimSuffix(tc.want, "\n")) {
+				t.Errorf("expected %q in chat, got:\n%s", tc.want, content)
+			}
+		})
+	}
+}
+
+func TestStreamedJSONIsShownUntilComplete(t *testing.T) {
+	m := ui.NewModel(ui.Config{})
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+	updated, _ = updated.Update(ui.NewAgentStreamPartsMsgForTest([]*a2a.Part{jsonPart(a2a.NewTextPart(`{"answer":`), "application/json")}, false))
+	if content := ansi.Strip(updated.(ui.Model).ChatViewportContentForTest()); !strings.Contains(content, `{"answer":`) {
+		t.Fatalf("incomplete JSON missing from chat: %s", content)
+	}
+	updated, _ = updated.Update(ui.NewAgentStreamPartsMsgForTest([]*a2a.Part{jsonPart(a2a.NewTextPart(`{"answer":42}`), "application/json")}, false))
+	updated, _ = updated.Update(ui.NewAgentStreamPartsMsgForTest(nil, true))
+	if content := ansi.Strip(updated.(ui.Model).ChatViewportContentForTest()); !strings.Contains(content, `"answer": 42`) {
+		t.Errorf("completed JSON not formatted: %s", content)
+	}
+}
+
+func TestStreamedJSONDataIsShownInChatAndLogs(t *testing.T) {
+	m := ui.NewModel(ui.Config{})
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+	part := jsonPart(a2a.NewDataPart(map[string]any{"answer": 42}), "application/json")
+	updated, _ = updated.Update(ui.NewAgentStreamPartsMsgForTest([]*a2a.Part{part}, false))
+	updated, _ = updated.Update(ui.NewAgentStreamPartsMsgForTest(nil, true))
+	model := updated.(ui.Model)
+	if content := ansi.Strip(model.ChatViewportContentForTest()); !strings.Contains(content, `  "answer": 42`) {
+		t.Errorf("streamed JSON data not indented in chat: %s", content)
+	}
+	var logged bool
+	for _, item := range model.Items() {
+		logged = logged || (item.Kind == ui.KindToolCall && strings.Contains(item.Content, `"answer": 42`))
+	}
+	if !logged {
+		t.Error("streamed JSON data missing from logs")
+	}
+}
+
+func jsonPart(part *a2a.Part, mediaType string) *a2a.Part {
+	part.MediaType = mediaType
+	return part
+}
+
 func TestAStreamedMarkdownMediaTypeIsRendered(t *testing.T) {
 	m := ui.NewModel(ui.Config{})
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})

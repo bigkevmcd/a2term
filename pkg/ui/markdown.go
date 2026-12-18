@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"bytes"
+	"encoding/json"
 	"strings"
 
 	"charm.land/glamour/v2"
@@ -11,8 +13,20 @@ import (
 // isMarkdown reports whether the agent said its text is Markdown. Only the media type says so: text
 // which merely looks like Markdown is shown as sent.
 func isMarkdown(mediaType string) bool {
+	return isMediaType(mediaType, "text/markdown")
+}
+
+func isMediaType(mediaType, expected string) bool {
 	base, _, _ := strings.Cut(mediaType, ";")
-	return strings.EqualFold(strings.TrimSpace(base), "text/markdown")
+	return strings.EqualFold(strings.TrimSpace(base), expected)
+}
+
+func formatJSON(text string) string {
+	var out bytes.Buffer
+	if err := json.Indent(&out, []byte(text), "", "  "); err != nil {
+		return text
+	}
+	return out.String()
 }
 
 // textMediaType returns the media type the agent gave its text, which is that of the first text part to

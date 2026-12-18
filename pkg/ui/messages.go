@@ -81,14 +81,14 @@ func (m *Model) handleStreamChunk(msg agentStreamChunkMsg) (tea.Model, tea.Cmd) 
 					m.processServerMessages(msgs)
 				}
 			} else if !msg.isFinal && part != nil {
-				if _, ok := dataPartResult(part.Data()); ok {
+				if _, ok := dataPartResult(part.Data()); ok || (isMediaType(part.MediaType, "application/json") && (part.Data() != nil || len(part.Raw()) > 0)) {
 					m.appendAgentResponseParts([]*a2a.Part{part})
 				}
 			}
 		}
 	}
 
-	if chunkText != "" {
+	if chunkText != "" && !isMediaType(mediaType, "application/json") {
 		msgs, prose := a2ui.ExtractMessagesAndText(chunkText)
 		if len(msgs) > 0 {
 			m.processServerMessages(msgs)
@@ -214,7 +214,9 @@ func (m *Model) appendAgentResponseParts(parts []*a2a.Part) {
 		if d := part.Data(); d != nil {
 			logContent := formatDataPartLog(d)
 			m.items = append(m.items, NewToolCallItem(uuid.NewString(), logContent))
-			if result, ok := dataPartResult(d); ok {
+			if isMediaType(part.MediaType, "application/json") {
+				m.items = append(m.items, NewAgentTextItemOfType(uuid.NewString(), logContent, part.MediaType))
+			} else if result, ok := dataPartResult(d); ok {
 				m.items = append(m.items, NewAgentTextItem(uuid.NewString(), result))
 			}
 			continue
@@ -222,7 +224,9 @@ func (m *Model) appendAgentResponseParts(parts []*a2a.Part) {
 
 		// 3. Multimodal raw data
 		if r := part.Raw(); len(r) > 0 && part.Text() == "" {
-			if strings.HasPrefix(part.MediaType, "image/") {
+			if isMediaType(part.MediaType, "application/json") {
+				m.items = append(m.items, NewAgentTextItemOfType(uuid.NewString(), string(r), part.MediaType))
+			} else if strings.HasPrefix(part.MediaType, "image/") {
 				name := part.Filename
 				if name == "" {
 					name = "image"
@@ -240,6 +244,10 @@ func (m *Model) appendAgentResponseParts(parts []*a2a.Part) {
 		// 4. Text part: check for embedded A2UI server messages or conversational prose
 		text := part.Text()
 		if text == "" {
+			continue
+		}
+		if isMediaType(part.MediaType, "application/json") {
+			m.items = append(m.items, NewAgentTextItemOfType(uuid.NewString(), text, part.MediaType))
 			continue
 		}
 
